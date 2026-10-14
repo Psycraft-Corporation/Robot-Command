@@ -1630,13 +1630,8 @@ public sealed class UnitsPanelViewModel : ObservableObject
             return new UnitStatusIndicatorViewModel("?", "—", "#8A96A8", "No connection signal metrics were reported.");
         }
 
-        var degraded = links.Any(item => item.IsStale || !item.Connected || item.PacketLoss is >= 10 || item.SnrDb is < 10);
-        var severe = links.Any(item => !item.Connected || item.PacketLoss is >= 30 || item.SnrDb is < 6);
-        var brush = severe ? "#F05252" : degraded ? "#F5C451" : "#32D583";
-        var text = links.Count == 1
-            ? (links[0].Quality is double quality ? $"{Math.Clamp(quality <= 1 ? quality * 100 : quality, 0, 100):0}%" : "✓")
-            : $"{links.Count} links";
-        return new UnitStatusIndicatorViewModel(severe ? "✕" : degraded ? "!" : "✓", text, brush, SelectedSignalTooltip);
+        var presentation = UnitLinkHealthPresentation.Create(links);
+        return new UnitStatusIndicatorViewModel(presentation.Symbol, presentation.Value, presentation.Brush, SelectedSignalTooltip);
     }
 
     private IEnumerable<UnitConnectionChipViewModel> BuildConnectionChips(UnitObservationSnapshot? observation)
@@ -1703,6 +1698,52 @@ internal sealed class EmptyUnitObservationWorkflow : IUnitObservationWorkflow
     public IReadOnlyList<UnitObservationSnapshot> Units => [];
     public bool TryGet(string unitId, out UnitObservationSnapshot? unit) { unit = null; return false; }
 }
+
+internal static class UnitLinkHealthPresentation
+{
+    public static UnitLinkStatusPresentation Create(IReadOnlyList<UnitLinkObservation> links)
+    {
+        var degraded = links.Any(IsDegraded);
+        var severe = links.Any(IsSevere);
+        var hasQuality = links.Any(item => item.Quality is not null);
+        var symbol = severe ? "✕" : degraded ? "!" : hasQuality || links.Any(IsReportedHealthy) ? "✓" : "?";
+        var brush = severe ? "#F05252" : degraded ? "#F5C451" : hasQuality || links.Any(IsReportedHealthy) ? "#32D583" : "#8A96A8";
+        var value = links.Count == 1
+            ? QualityOrHealth(links[0])
+            : $"{links.Count} links";
+        return new UnitLinkStatusPresentation(symbol, value, brush);
+    }
+
+    public static bool IsDegraded(UnitLinkObservation link)
+        => !link.Connected || link.IsStale ||
+           link.Health.Contains("degraded", StringComparison.OrdinalIgnoreCase) ||
+           link.Health.Contains("severe", StringComparison.OrdinalIgnoreCase) ||
+           link.State.Equals("Degraded", StringComparison.OrdinalIgnoreCase) ||
+           link.State.Equals("Severe", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsSevere(UnitLinkObservation link)
+        => !link.Connected || link.Health.Contains("severe", StringComparison.OrdinalIgnoreCase) ||
+           link.State.Equals("Severe", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsReportedHealthy(UnitLinkObservation link)
+        => link.Health.Equals("Healthy", StringComparison.OrdinalIgnoreCase) ||
+           link.Health.Equals("Online", StringComparison.OrdinalIgnoreCase);
+
+    private static string QualityOrHealth(UnitLinkObservation link)
+    {
+        if (link.Quality is double quality && double.IsFinite(quality))
+            return $"{Math.Clamp(quality <= 1 ? quality * 100 : quality, 0, 100):0}%";
+        if (link.SnrDb is double snr && double.IsFinite(snr)) return $"{snr:0.#} dB SNR";
+        if (link.RssiDbm is double rssi && double.IsFinite(rssi)) return $"{rssi:0.#} dBm";
+        if (IsSevere(link)) return "Severe";
+        if (IsDegraded(link)) return "Degraded";
+        if (IsReportedHealthy(link)) return "Healthy";
+        if (link.Connected && !link.IsStale) return "Connected";
+        return "—";
+    }
+}
+
+internal sealed record UnitLinkStatusPresentation(string Symbol, string Value, string Brush);
 
 public sealed record FormationSlotOption(string Id, string Name)
 {
@@ -1914,22 +1955,22 @@ public sealed class UnitListItemViewModel : ObservableObject
         var batteryTooltip = string.IsNullOrEmpty(battery) ? localization.Get("UnitBatteryNotReported") : string.Format(CultureInfo.CurrentCulture, localization.Get("UnitBatteryTooltipShort"), battery);
 
         var links = observation?.Links ?? [];
-        var degraded = links.Any(item => item.IsStale || !item.Connected || item.PacketLoss is >= 10 || item.SnrDb is < 10);
-        var severe = links.Any(item => !item.Connected || item.PacketLoss is >= 30 || item.SnrDb is < 6);
+        var linkStatus = UnitLinkHealthPresentation.Create(links);
         var signal = links.Count == 0
             ? (observation?.IsGhost == true ? "100%" : "—")
-            : links.Count == 1 && links[0].Quality is double quality
-                ? $"{Math.Clamp(quality <= 1 ? quality * 100 : quality, 0, 100):0}%"
-                : links.Count == 1 ? "—" : string.Format(CultureInfo.CurrentCulture, localization.Get("UnitLinkCount"), links.Count);
-        var signalBrush = links.Count == 0 && observation?.IsGhost != true ? "#8A96A8" : severe ? "#F05252" : degraded ? "#F5C451" : "#32D583";
-        var signalSymbol = links.Count == 0 && observation?.IsGhost != true ? "?" : severe ? "✕" : degraded ? "!" : "✓";
+            : links.Count == 1
+                ? linkStatus.Value
+                : string.Format(CultureInfo.CurrentCulture, localization.Get("UnitLinkCount"), links.Count);
+        var signalBrush = links.Count == 0 && observation?.IsGhost != true ? "#8A96A8" : linkStatus.Brush;
+        var signalSymbol = links.Count == 0 && observation?.IsGhost != true ? "?" : linkStatus.Symbol;
 
         return
         [
-            new UnitStatusIndicatorViewModel(signalSymbol, signal, signalBrush, links.Count == 0 ? localization.Get("UnitSimulatorLinkQuality") : localization.Get("UnitSignalQuality")),
+            new UnitStatusIndicatorViewModel(signalSymbol, signal, signalBrush, links.Count == 0 ? localization.Get("UnitSimulatorLinkQuality") : string.Join(Environment.NewLine, links.Select(link => $"{link.Name}: {link.Health}; RSSI {link.RssiDbm?.ToString("0.#", CultureInfo.CurrentCulture) ?? "not reported"} dBm; SNR {link.SnrDb?.ToString("0.#", CultureInfo.CurrentCulture) ?? "not reported"} dB; packet loss {link.PacketLoss?.ToString("0.#", CultureInfo.CurrentCulture) ?? "not reported"}%"))),
             new UnitStatusIndicatorViewModel("▣", battery, batteryBrush, batteryTooltip)
         ];
     }
+
 }
 
 public sealed class UnitStatusIndicatorViewModel : ObservableObject

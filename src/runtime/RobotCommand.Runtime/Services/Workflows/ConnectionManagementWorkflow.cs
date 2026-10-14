@@ -318,7 +318,7 @@ public sealed class UnitObservationWorkflow : IUnitObservationWorkflow, IDisposa
         var diagnostic = diagnosticRecords.Where(item => item.VehicleId == diagnosticsSource)
             .OrderByDescending(item => item.ObservedAt).FirstOrDefault();
         var links = linkRecords.Where(item => vehicle.ConnectionIds.Contains(item.ConnectionId, StringComparer.Ordinal))
-            .Select(item => new UnitLinkObservation(item.ConnectionId, item.Name, item.State, item.Connected, item.IsStale, item.RssiDbm, item.SnrDb, item.Quality, item.PacketLoss, item.LatencyMilliseconds, item.ObservedAt)).ToArray();
+            .Select(item => new UnitLinkObservation(item.ConnectionId, item.Name, item.State, item.Connected, item.IsStale, item.RssiDbm, item.SnrDb, item.Quality, item.PacketLoss, item.LatencyMilliseconds, item.ObservedAt, item.Health)).ToArray();
         var associatedConnections = vehicle.ConnectionIds
             .Select(connectionId =>
             {

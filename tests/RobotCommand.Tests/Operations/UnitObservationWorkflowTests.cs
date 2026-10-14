@@ -52,6 +52,7 @@ public sealed class UnitObservationWorkflowTests
             var link = Assert.Single(unit.Links);
             Assert.Equal(-61, link.RssiDbm);
             Assert.Equal(18, link.SnrDb);
+            Assert.Equal("Healthy", link.Health);
 
             telemetry.Upsert(telemetry.Items[0] with { IsStale = true });
             Assert.Null(workflow.Units.Single().DistanceFromOperatorMetres);

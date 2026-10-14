@@ -128,7 +128,8 @@ public sealed record UnitLinkObservation(
     double? Quality,
     double? PacketLoss,
     double? LatencyMilliseconds,
-    DateTimeOffset ObservedAt);
+    DateTimeOffset ObservedAt,
+    string Health = "Unknown");
 
 public sealed record UnitConnectionObservation(
     string ConnectionId,

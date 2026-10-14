@@ -84,6 +84,16 @@ public sealed class CameraPanelUnitScopingTests
     }
 
     [Fact]
+    public void OfflineMediaSource_CanBeOpenedManuallyButOfflineVehicleCameraCannot()
+    {
+        var camera = Camera("hm30", "hm30", "media:hm30") with { State = AvailabilityState.Offline };
+
+        Assert.True(CameraPanelViewModel.CanOpenCameraStream(true, camera, isMediaConnection: true, hasActiveStream: false));
+        Assert.False(CameraPanelViewModel.CanOpenCameraStream(true, camera, isMediaConnection: false, hasActiveStream: false));
+        Assert.False(CameraPanelViewModel.CanOpenCameraStream(true, camera, isMediaConnection: true, hasActiveStream: true));
+    }
+
+    [Fact]
     public void OperateView_HidesCameraWorkspaceUnlessAUnitIsSelected()
     {
         var root = FindRepositoryRoot();

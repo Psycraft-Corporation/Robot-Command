@@ -225,7 +225,7 @@ public static class GStreamerPipelineArguments
         arguments.Add("tcpclientsink");
         arguments.Add("host=127.0.0.1");
         arguments.Add($"port={loopbackPort}");
-        arguments.Add("sync=true");
+        arguments.Add("sync=false");
     }
 
     private static string Caps(GStreamerRawVideoOptions options)

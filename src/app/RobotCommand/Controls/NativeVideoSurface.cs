@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -20,6 +21,7 @@ public sealed class NativeVideoSurface : Control
     private byte[] _copyBuffer = [];
     private IVideoFrameSource? _subscribedSource;
     private int _frameUpdateQueued;
+    private readonly VideoFrameRateCounter _frameRateCounter = new();
     private bool _attached;
     private bool _rendering;
     private long _renderedSequence;
@@ -116,6 +118,8 @@ public sealed class NativeVideoSurface : Control
                 bitmap,
                 new Rect(0, 0, sourceWidth, sourceHeight),
                 destination);
+
+            DrawFrameRate(context);
         }
         finally
         {
@@ -139,11 +143,15 @@ public sealed class NativeVideoSurface : Control
     private void OnSourceChanged()
     {
         Unsubscribe();
+        _frameRateCounter.Reset();
+        DisposeBitmap();
         if (_attached)
         {
             Subscribe(Source);
             QueueFrameUpdate();
         }
+
+        InvalidateVisual();
     }
 
     private void Subscribe(IVideoFrameSource? source)
@@ -187,6 +195,7 @@ public sealed class NativeVideoSurface : Control
         var info = source?.LatestInfo;
         if (source is null || info is null)
         {
+            _frameRateCounter.Reset();
             DisposeBitmap();
             if (!_rendering)
             {
@@ -203,6 +212,11 @@ public sealed class NativeVideoSurface : Control
         if (!source.TryCopyLatest(_copyBuffer, out var copiedInfo) || copiedInfo is null)
         {
             return;
+        }
+
+        if (copiedInfo.Sequence > _renderedSequence)
+        {
+            _frameRateCounter.Add(copiedInfo.Sequence, copiedInfo.Timestamp);
         }
 
         var handle = GCHandle.Alloc(_copyBuffer, GCHandleType.Pinned);
@@ -240,6 +254,32 @@ public sealed class NativeVideoSurface : Control
         {
             QueueFrameUpdate();
         }
+    }
+
+    private void DrawFrameRate(DrawingContext context)
+    {
+        if (_frameRateCounter.FramesPerSecond is not { } framesPerSecond ||
+            Bounds.Width <= 0 || Bounds.Height <= 0)
+        {
+            return;
+        }
+
+        var label = new FormattedText(
+            $"{framesPerSecond:0.0} FPS",
+            CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            Typeface.Default,
+            12,
+            Brushes.White);
+        const double padding = 7;
+        const double top = 8;
+        var badge = new Rect(
+            Math.Max(0, Bounds.Width - label.Width - padding * 2 - 8),
+            top,
+            label.Width + padding * 2,
+            label.Height + padding);
+        context.FillRectangle(new SolidColorBrush(Color.FromArgb(190, 0, 0, 0)), badge);
+        context.DrawText(label, new Point(badge.X + padding, badge.Y + padding / 2));
     }
 
     private void DisposeBitmap()

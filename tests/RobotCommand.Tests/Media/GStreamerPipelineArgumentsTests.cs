@@ -20,6 +20,7 @@ public sealed class GStreamerPipelineArgumentsTests
         Assert.Contains("host=127.0.0.1", arguments);
         Assert.Contains("port=41234", arguments);
         Assert.Contains("leaky=downstream", arguments);
+        Assert.Contains("sync=false", arguments);
     }
 
     [Fact]
@@ -69,6 +70,7 @@ public sealed class GStreamerPipelineArgumentsTests
         Assert.Contains("decodebin", arguments);
         Assert.Contains("video/x-raw,format=BGRA,width=1280,height=720,framerate=30/1,pixel-aspect-ratio=1/1", arguments);
         Assert.Contains("host=127.0.0.1", arguments);
+        Assert.Contains("sync=false", arguments);
     }
 
     [Fact]

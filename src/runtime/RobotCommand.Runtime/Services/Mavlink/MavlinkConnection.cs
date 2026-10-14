@@ -81,6 +81,17 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
     private static readonly TimeSpan DelayedAckQuarantine = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan SystemStaleAfter = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan SystemOfflineAfter = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SignalLossWindow = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SignalWarmup = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan SignalSummaryInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan RadioStatusFreshness = TimeSpan.FromSeconds(5);
+    private const int MinimumSignalSamples = 20;
+    private static readonly Action<ILogger, string, Exception?> WriteSignalSummary =
+        LoggerMessage.Define<string>(LogLevel.Information, new EventId(1601, "MavlinkLinkHealth"), "{Details}");
+    private static readonly Action<ILogger, string, Exception?> WriteSignalTransition =
+        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1602, "MavlinkSignalHealthChanged"), "{Details}");
+    private static readonly Action<ILogger, string, Exception?> WriteSignalRecovery =
+        LoggerMessage.Define<string>(LogLevel.Information, new EventId(1602, "MavlinkSignalHealthChanged"), "{Details}");
     // Position control remains authoritative. Feed-forward is deliberately
     // damped for live autopilots because a full tangential/radial velocity
     // command makes small telemetry and timing errors show up as bounce,
@@ -2652,6 +2663,26 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             return;
         }
 
+        // RADIO_STATUS is injected by the telemetry radio, and its MAVLink
+        // system/component IDs need not match the vehicle. Attribute it to
+        // vehicle links by the physical receive route instead of dropping it
+        // in the per-vehicle packet handler below.
+        if (packet.MessageId == MavlinkMessageIds.RadioStatus)
+        {
+            lock (_gate)
+            {
+                foreach (var system in _systems.Values.Where(item =>
+                             string.Equals(item.SignalRouteDisplayName, route.DisplayName, StringComparison.Ordinal)))
+                {
+                    ApplyRadioStatus(system, packet);
+                    EvaluateSignalHealth(system, packet.ReceivedAt);
+                }
+                RefreshConnectionSignalState();
+            }
+            RaiseChanged();
+            return;
+        }
+
         lock (_gate)
         {
             if (packet.MessageId is MavlinkMessageIds.CameraInformation or
@@ -2662,9 +2693,10 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             {
                 TrackEarlyPacket(packet.SystemId, packet, route);
                 ProcessCameraPacket(packet, route);
-                // Component packets update camera state and their own sequence
-                // stream. They must not contribute to flight-controller link
-                // health or keep the vehicle alive when FC telemetry is stale.
+                // Component packets update camera state and their sequence
+                // observations. Seeing multiple components on one route makes
+                // sequence-based loss ambiguous, so it must not degrade the FC
+                // link or keep the vehicle alive when FC telemetry is stale.
                 RaiseChanged();
                 return;
             }
@@ -2727,6 +2759,7 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                     packet.ComponentId >= MavlinkValues.MavCompIdCamera) &&
                     packet.ComponentId is not MavlinkValues.MavCompIdGimbal and not MavlinkValues.MavCompIdGimbal2)
                 {
+                    TrackEarlyPacket(packet.SystemId, packet, route);
                     ProcessCameraHeartbeat(packet, route);
                     RaiseChanged();
                     return;
@@ -2734,6 +2767,7 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                 if (mavType == MavlinkValues.MavTypeGimbal ||
                     packet.ComponentId is MavlinkValues.MavCompIdGimbal or MavlinkValues.MavCompIdGimbal2)
                 {
+                    TrackEarlyPacket(packet.SystemId, packet, route);
                     ProcessGimbalHeartbeat(packet, route);
                     RaiseChanged();
                     return;
@@ -2775,9 +2809,10 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                 // mission requests/acks return through the relay instead of the
                 // ephemeral NAT source port of the inbound datagram.
                 system.Route = _bootstrapRoute ?? route;
+                system.SignalRouteDisplayName = route.DisplayName;
                 system.ProtocolVersion = packet.ProtocolVersion;
                 system.Availability = AvailabilityState.Online;
-                TrackSequence(system, packet);
+                TrackSequence(system, packet, route);
 
                 var supported = AdapterFor(system) is not null;
                 if (supported)
@@ -2834,8 +2869,9 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                 {
                     system.LastMessageAt = packet.ReceivedAt;
                     system.Route = _bootstrapRoute ?? route;
+                    system.SignalRouteDisplayName = route.DisplayName;
                 }
-                TrackSequence(system, packet);
+                TrackSequence(system, packet, route);
                 switch (packet.MessageId)
                 {
                     case MavlinkMessageIds.GlobalPositionInt:
@@ -2948,15 +2984,6 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                     case MavlinkMessageIds.AutopilotVersion:
                         system.Version = DecodeFlightVersion(packet.UInt32("flight_sw_version"));
                         break;
-                    case MavlinkMessageIds.RadioStatus:
-                        system.Rssi = packet.Byte("rssi");
-                        system.RemoteRssi = packet.Byte("remrssi");
-                        system.Noise = packet.Byte("noise");
-                        system.RemoteNoise = packet.Byte("remnoise");
-                        system.TransmitBufferPercent = packet.Byte("txbuf", byte.MaxValue);
-                        system.ReceiveErrors = packet.UInt16("rxerrors", ushort.MaxValue);
-                        system.CorrectedPackets = packet.UInt16("fixed", ushort.MaxValue);
-                        break;
                     case MavlinkMessageIds.RcChannels:
                         // RC_CHANNELS is the optional ArduPilot-side observation
                         // of the normalized pilot-input path. It is status only;
@@ -2978,16 +3005,7 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                 }
 
                 EvaluateSignalHealth(system, packet.ReceivedAt);
-                if (_systems.Values.Any(item => item.SignalState is SignalHealth.Degraded or SignalHealth.Severe))
-                {
-                    State = AvailabilityState.Degraded;
-                    LastError = "MAVLink radio signal is degraded; commands remain available while telemetry is fresh.";
-                }
-                else if (_systems.Values.Any(item => item.Availability == AvailabilityState.Online))
-                {
-                    State = AvailabilityState.Online;
-                    LastError = null;
-                }
+                RefreshConnectionSignalState();
                 EvaluateOperation(system);
             }
         }
@@ -3032,7 +3050,8 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             }
             system.LastMessageAt = packet.ReceivedAt;
             system.Route = _bootstrapRoute ?? route;
-            TrackSequence(system, packet);
+            system.SignalRouteDisplayName = route.DisplayName;
+            TrackSequence(system, packet, route);
             return;
         }
 
@@ -3805,7 +3824,6 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             (ushort)MavlinkMessageIds.BatteryStatus,
             (ushort)MavlinkMessageIds.EstimatorStatus,
             (ushort)MavlinkMessageIds.Vibration,
-            (ushort)MavlinkMessageIds.RadioStatus,
             (ushort)MavlinkMessageIds.RcChannels,
             (ushort)MavlinkMessageIds.AutopilotVersion,
             (ushort)MavlinkMessageIds.ExtendedSystemState
@@ -4271,7 +4289,7 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             BatteryVoltageMillivolts(system), BatteryCurrentCentiamps(system), BatteryRemainingPercent(system),
             system.BatteryFaults, system.VibrationX, system.VibrationY, system.VibrationZ,
             system.Clipping0, system.Clipping1, system.Clipping2, packetLoss,
-            RadioSnr(system.Rssi, system.Noise), system.RecentDiagnosticMessages.ToArray(),
+            SignalSnr(system), system.RecentDiagnosticMessages.ToArray(),
             system.ActiveTextBlockers), DateTimeOffset.UtcNow);
     }
 
@@ -4406,7 +4424,13 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
     private LinkRecord ToLink(SystemState system)
     {
         var packetLoss = PacketLossPercent(system);
-        var quality = Math.Clamp(1d - packetLoss / 100d, 0, 1);
+        var radioStatusFresh = HasFreshRadioStatus(system, DateTimeOffset.UtcNow);
+        var snr = SignalSnr(system, DateTimeOffset.UtcNow);
+        var hasSignalMeasurement = packetLoss is not null || snr is not null ||
+                                  radioStatusFresh && system.TransmitBufferPercent is <= 100;
+        double? quality = packetLoss is { } observedLoss
+            ? Math.Clamp(1d - observedLoss / 100d, 0, 1)
+            : null;
         var signalDegraded = system.SignalState is SignalHealth.Degraded or SignalHealth.Severe;
         var transport = _transport.Statistics;
         return new LinkRecord(
@@ -4418,21 +4442,26 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             _transport.TransportName,
             "Bidirectional",
             signalDegraded ? system.SignalState.ToString() : system.Availability.ToString(),
-            signalDegraded ? $"Signal {system.SignalState.ToString().ToLowerInvariant()}" : system.Availability == AvailabilityState.Online ? "Healthy" : system.Availability.ToString(),
+            signalDegraded ? $"Signal {system.SignalState.ToString().ToLowerInvariant()}" :
+                system.Availability == AvailabilityState.Online && hasSignalMeasurement ? "Healthy" :
+                system.Availability == AvailabilityState.Online ? "Signal not measured" : system.Availability.ToString(),
             system.Availability == AvailabilityState.Online ? "Ready" : "Not ready",
             system.Availability == AvailabilityState.Online,
             system.Availability is AvailabilityState.Stale or AvailabilityState.Offline,
             system.Route?.DisplayName,
             ConfiguredAutopilotName,
             (Definition.Mavlink ?? new MavlinkConnectionOptions()).DisplayNameFor(system.SystemId),
-            RadioDbm(system.Rssi),
-            RadioSnr(system.Rssi, system.Noise),
+            radioStatusFresh ? RadioDbm(system.Rssi) : null,
+            snr,
             quality,
             packetLoss,
             system.LatencyMilliseconds,
             _transport.TransportName == "UDP" ? "MAVLINK_UDP" : "MAVLINK_SERIAL",
             $"MAVLink {system.ProtocolVersion}; heartbeat {system.LastHeartbeatAt:O}; " +
-            $"local RSSI {FormatRadio(system.Rssi)}, remote RSSI {FormatRadio(system.RemoteRssi)}, " +
+            $"packet loss {(packetLoss is { } loss ? $"{loss:F1}% over {SignalLossWindow.TotalSeconds:0}s" : SequenceLossUnavailableReason(system))}; " +
+            $"local RSSI {(radioStatusFresh ? FormatRadio(system.Rssi) : "not reported")}, remote RSSI {(radioStatusFresh ? FormatRadio(system.RemoteRssi) : "not reported")}, " +
+            $"local SNR {FormatSnr(radioStatusFresh ? RadioSnr(system.Rssi, system.Noise) : null)}, remote SNR {FormatSnr(radioStatusFresh ? RadioSnr(system.RemoteRssi, system.RemoteNoise) : null)}, " +
+            $"RADIO_STATUS {(system.LastRadioStatusAt is { } radioAt ? $"last received {radioAt:O}" : "not received")}; " +
             $"tx buffer {FormatPercent(system.TransmitBufferPercent)}, rx errors {FormatCounter(system.ReceiveErrors)}, corrected {FormatCounter(system.CorrectedPackets)}; " +
             $"transport RX/TX {transport.BytesReceived}/{transport.BytesSent} bytes, " +
             $"MAVLink 1/2 frames {Interlocked.Read(ref _mavlinkOneFrames)}/{Interlocked.Read(ref _mavlinkTwoFrames)}, " +
@@ -4472,12 +4501,26 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             transport.LastByteAt ?? LastAttempt ?? DateTimeOffset.UtcNow);
     }
 
-    private static void EvaluateSignalHealth(SystemState system, DateTimeOffset now)
+    private void EvaluateSignalHealth(SystemState system, DateTimeOffset now)
     {
         var packetLoss = PacketLossPercent(system);
-        var snr = RadioSnr(system.Rssi, system.Noise);
-        var severe = packetLoss >= 30 || snr is < 6 || system.TransmitBufferPercent is < 10;
-        var degraded = severe || packetLoss >= 10 || snr is < 10 || system.TransmitBufferPercent is < 20;
+        var snr = SignalSnr(system, now);
+        var hasRadioBuffer = HasFreshRadioStatus(system, now) && system.TransmitBufferPercent is <= 100;
+        var hasSignalEvidence = packetLoss is not null || snr is not null || hasRadioBuffer;
+        if (!hasSignalEvidence)
+        {
+            var previousSignalState = system.SignalState;
+            system.SignalState = SignalHealth.Healthy;
+            system.SignalUnhealthySince = null;
+            system.SignalHealthySince = null;
+            LogSignalSummary(system, now, packetLoss);
+            LogSignalTransition(system, previousSignalState);
+            return;
+        }
+
+        var severe = packetLoss is >= 30 || snr is < 6 || system.TransmitBufferPercent is < 10;
+        var degraded = severe || packetLoss is >= 10 || snr is < 10 || system.TransmitBufferPercent is < 20;
+        var previousState = system.SignalState;
         if (degraded)
         {
             system.SignalUnhealthySince ??= now;
@@ -4486,6 +4529,8 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             {
                 system.SignalState = severe ? SignalHealth.Severe : SignalHealth.Degraded;
             }
+            LogSignalSummary(system, now, packetLoss);
+            LogSignalTransition(system, previousState);
             return;
         }
 
@@ -4497,9 +4542,70 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             system.SignalState = SignalHealth.Healthy;
             system.SignalHealthySince = null;
         }
+        LogSignalSummary(system, now, packetLoss);
+        LogSignalTransition(system, previousState);
+    }
+
+    private void RefreshConnectionSignalState()
+    {
+        if (_systems.Values.Any(item => item.SignalState is SignalHealth.Degraded or SignalHealth.Severe))
+        {
+            State = AvailabilityState.Degraded;
+            LastError = "MAVLink radio signal is degraded; commands remain available while telemetry is fresh.";
+        }
+        else if (_systems.Values.Any(item => item.Availability == AvailabilityState.Online))
+        {
+            State = AvailabilityState.Online;
+            LastError = null;
+        }
+    }
+
+    private void LogSignalSummary(SystemState system, DateTimeOffset now, double? packetLoss)
+    {
+        if (system.LastSignalSummaryAt is { } last && now - last < SignalSummaryInterval)
+        {
+            return;
+        }
+
+        system.LastSignalSummaryAt = now;
+        var transport = _transport.Statistics;
+        var sequence = system.SignalRouteDisplayName is { } routeName
+            ? system.RouteSequences.GetValueOrDefault(routeName)
+            : null;
+        var details = $"[MAVLINK_LINK_HEALTH] system {system.SystemId}: state {system.SignalState}; " +
+                      $"packet loss {(packetLoss is { } loss ? $"{loss:F1}% (rolling {SignalLossWindow.TotalSeconds:0}s)" : SequenceLossUnavailableReason(system))}; " +
+                      $"window samples {sequence?.RecentSamples.Count ?? 0}; local RSSI {FormatRadio(system.Rssi)}, " +
+                      $"remote RSSI {FormatRadio(system.RemoteRssi)}, local SNR {FormatSnr(RadioSnr(system.Rssi, system.Noise))}, " +
+                      $"remote SNR {FormatSnr(RadioSnr(system.RemoteRssi, system.RemoteNoise))}, " +
+                      $"tx buffer {FormatPercent(system.TransmitBufferPercent)}, rx errors {FormatCounter(system.ReceiveErrors)}, " +
+                      $"corrected packets {FormatCounter(system.CorrectedPackets)}; " +
+                      $"RADIO_STATUS {(system.LastRadioStatusAt is { } radioAt ? $"received {radioAt:O}" : "not received")}; " +
+                      $"serial RX/TX {transport.BytesReceived}/{transport.BytesSent} bytes, frames {transport.FramesReceived}, " +
+                      $"framing errors {transport.FramingErrors}, MAVLink 1/2 {Interlocked.Read(ref _mavlinkOneFrames)}/{Interlocked.Read(ref _mavlinkTwoFrames)}, " +
+                      $"decode/CRC errors {Interlocked.Read(ref _decodeErrors)}.";
+        WriteSignalSummary(_logger, details, null);
+    }
+
+    private void LogSignalTransition(SystemState system, SignalHealth previousState)
+    {
+        if (previousState == system.SignalState)
+        {
+            return;
+        }
+
+        var details = $"[MAVLINK_SIGNAL_HEALTH_CHANGED] system {system.SystemId}: {previousState} -> {system.SignalState}.";
+        if (system.SignalState == SignalHealth.Healthy)
+        {
+            WriteSignalRecovery(_logger, details, null);
+        }
+        else
+        {
+            WriteSignalTransition(_logger, details, null);
+        }
     }
 
     private static string FormatRadio(byte? value) => RadioDbm(value) is { } dbm ? $"{dbm:F1} dBm (raw {value})" : "not reported";
+    private static string FormatSnr(double? value) => value is { } snr && double.IsFinite(snr) ? $"{snr:F1} dB" : "not reported";
     private static string FormatPercent(byte? value) => value is null or byte.MaxValue ? "not reported" : $"{value}%";
     private static string FormatCounter(ushort? value) => value is null or ushort.MaxValue ? "not reported" : value.Value.ToString(CultureInfo.InvariantCulture);
 
@@ -4835,25 +4941,51 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             item.Supports(system.MavAutopilot, system.MavType));
     }
 
-    private static void TrackSequence(SystemState system, MavlinkPacket packet)
+    private static void TrackSequence(SystemState system, MavlinkPacket packet, MavlinkTransportRoute route)
     {
-        if (!system.ComponentSequences.TryGetValue(packet.ComponentId, out var sequence))
+        var routeName = route.DisplayName;
+        if (!system.RouteSequences.TryGetValue(routeName, out var sequence))
         {
-            sequence = new ComponentSequenceState();
-            system.ComponentSequences[packet.ComponentId] = sequence;
+            sequence = new RouteSequenceState();
+            system.RouteSequences[routeName] = sequence;
+        }
+        sequence.ComponentIdsSeen.Add(packet.ComponentId);
+        if (sequence.LastObservedAt is { } lastObservedAt &&
+            packet.ReceivedAt - lastObservedAt > SignalLossWindow)
+        {
+            // A telemetry outage is represented by stale-link state. Do not
+            // infer every sequence value that could have elapsed while the
+            // receiver was silent as packet loss when it resumes.
+            sequence.RecentSamples.Clear();
+            sequence.LastSequence = null;
         }
 
+        var lost = 0;
         if (sequence.LastSequence is { } previous)
         {
             var expected = unchecked((byte)(previous + 1));
             var gap = unchecked((byte)(packet.Sequence - expected));
             if (gap is > 0 and < 128)
             {
-                sequence.LostPackets += gap;
+                lost = gap;
             }
         }
         sequence.LastSequence = packet.Sequence;
-        sequence.ReceivedPackets++;
+        sequence.LastObservedAt = packet.ReceivedAt;
+        sequence.RecentSamples.Enqueue(new SequenceSample(packet.ReceivedAt, lost));
+        TrimSequenceSamples(sequence, packet.ReceivedAt);
+    }
+
+    private static void ApplyRadioStatus(SystemState system, MavlinkPacket packet)
+    {
+        system.Rssi = packet.Byte("rssi");
+        system.RemoteRssi = packet.Byte("remrssi");
+        system.Noise = packet.Byte("noise");
+        system.RemoteNoise = packet.Byte("remnoise");
+        system.TransmitBufferPercent = packet.Byte("txbuf", byte.MaxValue);
+        system.ReceiveErrors = packet.UInt16("rxerrors", ushort.MaxValue);
+        system.CorrectedPackets = packet.UInt16("fixed", ushort.MaxValue);
+        system.LastRadioStatusAt = packet.ReceivedAt;
     }
 
     private void TrackEarlyPacket(byte systemId, MavlinkPacket packet, MavlinkTransportRoute route)
@@ -4863,19 +4995,51 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         {
             system.LastMessageAt = packet.ReceivedAt;
             system.Route = _bootstrapRoute ?? route;
+            system.SignalRouteDisplayName = route.DisplayName;
         }
-        TrackSequence(system, packet);
+        TrackSequence(system, packet, route);
     }
 
-    private static double PacketLossPercent(SystemState system)
+    private static double? PacketLossPercent(SystemState system)
     {
-        if (!system.ComponentSequences.TryGetValue(system.ComponentId, out var sequence))
+        if (system.SignalRouteDisplayName is not { } routeName ||
+            !system.RouteSequences.TryGetValue(routeName, out var sequence) ||
+            sequence.ComponentIdsSeen.Count > 1)
         {
-            return 0;
+            return null;
         }
 
-        var received = Math.Max(1, sequence.ReceivedPackets);
-        return sequence.LostPackets * 100d / (received + sequence.LostPackets);
+        TrimSequenceSamples(sequence, sequence.LastObservedAt ?? DateTimeOffset.UtcNow);
+        if (sequence.RecentSamples.Count < MinimumSignalSamples ||
+            sequence.RecentSamples.Last().ReceivedAt - sequence.RecentSamples.Peek().ReceivedAt < SignalWarmup)
+        {
+            return null;
+        }
+
+        var received = sequence.RecentSamples.Count;
+        var lost = sequence.RecentSamples.Sum(sample => (long)sample.LostPackets);
+        return lost * 100d / Math.Max(1, received + lost);
+    }
+
+    private static string SequenceLossUnavailableReason(SystemState system)
+    {
+        if (system.SignalRouteDisplayName is { } routeName &&
+            system.RouteSequences.TryGetValue(routeName, out var sequence) &&
+            sequence.ComponentIdsSeen.Count > 1)
+        {
+            return "not estimated: multiple MAVLink components share the route";
+        }
+
+        return "warming up / not reported";
+    }
+
+    private static void TrimSequenceSamples(RouteSequenceState sequence, DateTimeOffset latest)
+    {
+        var cutoff = latest - SignalLossWindow;
+        while (sequence.RecentSamples.TryPeek(out var sample) && sample.ReceivedAt < cutoff)
+        {
+            sequence.RecentSamples.Dequeue();
+        }
     }
 
     private AvailabilityState BestConnectionState()
@@ -5209,7 +5373,20 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         => raw is null or 0 or byte.MaxValue ? null : raw.Value / 1.9 - 127;
 
     private static double? RadioSnr(byte? signal, byte? noise)
-        => signal is null || noise is null ? null : (signal.Value - noise.Value) / 1.9;
+        => signal is null or byte.MaxValue || noise is null or byte.MaxValue
+            ? null
+            : (signal.Value - noise.Value) / 1.9;
+
+    private static bool HasFreshRadioStatus(SystemState system, DateTimeOffset now)
+        => system.LastRadioStatusAt is { } observedAt && now - observedAt <= RadioStatusFreshness;
+
+    private static double? SignalSnr(SystemState system, DateTimeOffset? observedAt = null)
+    {
+        if (!HasFreshRadioStatus(system, observedAt ?? DateTimeOffset.UtcNow)) return null;
+        var local = RadioSnr(system.Rssi, system.Noise);
+        var remote = RadioSnr(system.RemoteRssi, system.RemoteNoise);
+        return local is null ? remote : remote is null ? local : Math.Min(local.Value, remote.Value);
+    }
 
     private static string DecodeFlightVersion(uint value)
         => value == 0
@@ -5286,11 +5463,14 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         public byte? TransmitBufferPercent { get; set; }
         public ushort? ReceiveErrors { get; set; }
         public ushort? CorrectedPackets { get; set; }
+        public DateTimeOffset? LastRadioStatusAt { get; set; }
+        public DateTimeOffset? LastSignalSummaryAt { get; set; }
         public SignalHealth SignalState { get; set; }
         public DateTimeOffset? SignalUnhealthySince { get; set; }
         public DateTimeOffset? SignalHealthySince { get; set; }
         public double? LatencyMilliseconds { get; set; }
-        public Dictionary<byte, ComponentSequenceState> ComponentSequences { get; } = [];
+        public Dictionary<string, RouteSequenceState> RouteSequences { get; } = new(StringComparer.Ordinal);
+        public string? SignalRouteDisplayName { get; set; }
         public Dictionary<ushort, List<string>> StatusTextChunks { get; } = [];
         public Queue<VehicleDiagnosticMessage> RecentDiagnosticMessages { get; } = [];
         public Dictionary<string, DateTimeOffset> ActiveTextBlockers { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -5305,12 +5485,15 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         public DateTimeOffset? ManualInputEchoAt { get; set; }
     }
 
-    private sealed class ComponentSequenceState
+    private sealed class RouteSequenceState
     {
         public byte? LastSequence { get; set; }
-        public long ReceivedPackets { get; set; }
-        public long LostPackets { get; set; }
+        public DateTimeOffset? LastObservedAt { get; set; }
+        public Queue<SequenceSample> RecentSamples { get; } = new();
+        public HashSet<byte> ComponentIdsSeen { get; } = [];
     }
+
+    private readonly record struct SequenceSample(DateTimeOffset ReceivedAt, int LostPackets);
 
     private sealed class MavlinkCameraState(byte systemId, byte componentId)
     {

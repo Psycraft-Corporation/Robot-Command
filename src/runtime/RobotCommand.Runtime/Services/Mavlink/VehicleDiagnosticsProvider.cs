@@ -39,7 +39,7 @@ public sealed record MavlinkDiagnosticEvidence(
     uint? Clipping0,
     uint? Clipping1,
     uint? Clipping2,
-    double PacketLossPercent,
+    double? PacketLossPercent,
     double? SignalToNoiseDb,
     IReadOnlyList<VehicleDiagnosticMessage> RecentMessages,
     IReadOnlyDictionary<string, DateTimeOffset> ActiveTextBlockers);
@@ -276,11 +276,16 @@ public sealed class Px4VehicleDiagnosticsProvider : IVehicleDiagnosticsProvider
 
     private static void AddLinkCheck(List<VehicleDiagnosticCheck> checks, MavlinkDiagnosticEvidence evidence)
     {
-        var severe = evidence.PacketLossPercent >= 30;
-        var degraded = evidence.PacketLossPercent >= 10 || evidence.SignalToNoiseDb is < 6;
+        var severe = evidence.PacketLossPercent is >= 30;
+        var degraded = evidence.PacketLossPercent is >= 10 || evidence.SignalToNoiseDb is < 6;
+        var unknown = evidence.PacketLossPercent is null && evidence.SignalToNoiseDb is null;
+        var state = severe ? VehicleDiagnosticCheckState.Failed
+            : degraded ? VehicleDiagnosticCheckState.Warning
+            : unknown ? VehicleDiagnosticCheckState.Unknown
+            : VehicleDiagnosticCheckState.Passed;
         checks.Add(Check("MAVLINK_LINK", "Radio link", "MAVLink link",
-            severe ? VehicleDiagnosticCheckState.Failed : degraded ? VehicleDiagnosticCheckState.Warning : VehicleDiagnosticCheckState.Passed,
-            $"Packet loss {evidence.PacketLossPercent:0.0}%; SNR {(evidence.SignalToNoiseDb is double snr ? $"{snr:0.0} dB" : "not reported")}.",
+            state,
+            $"Packet loss {(evidence.PacketLossPercent is { } loss ? $"{loss:0.0}%" : "not yet measured")}; SNR {(evidence.SignalToNoiseDb is double snr ? $"{snr:0.0} dB" : "not reported")}.",
             severe ? ArmOperations.Concat(NavigationOperations).Distinct().ToArray() : null));
     }
 
@@ -371,10 +376,11 @@ public sealed class ArduPilotVehicleDiagnosticsProvider : IVehicleDiagnosticsPro
             batteryLow ? $"{evidence.BatteryVoltageMillivolts / 1000d:0.00} V; {evidence.BatteryRemainingPercent}% remaining." :
             evidence.BatteryVoltageMillivolts is null && evidence.BatteryRemainingPercent is null ? "Battery status has not been reported." : "Battery telemetry is within the reported limits."));
 
-        var linkState = evidence.PacketLossPercent >= 30 ? VehicleDiagnosticCheckState.Failed :
-            evidence.PacketLossPercent >= 10 || evidence.SignalToNoiseDb is < 6 ? VehicleDiagnosticCheckState.Warning : VehicleDiagnosticCheckState.Passed;
+        var linkState = evidence.PacketLossPercent is >= 30 ? VehicleDiagnosticCheckState.Failed :
+            evidence.PacketLossPercent is >= 10 || evidence.SignalToNoiseDb is < 6 ? VehicleDiagnosticCheckState.Warning :
+            evidence.PacketLossPercent is null && evidence.SignalToNoiseDb is null ? VehicleDiagnosticCheckState.Unknown : VehicleDiagnosticCheckState.Passed;
         checks.Add(Check("ARDUPILOT_LINK", "Radio link", "MAVLink link", linkState,
-            $"Packet loss {evidence.PacketLossPercent:0.0}%; SNR {(evidence.SignalToNoiseDb is double snr ? $"{snr:0.0} dB" : "not reported")}.",
+            $"Packet loss {(evidence.PacketLossPercent is { } loss ? $"{loss:0.0}%" : "not yet measured")}; SNR {(evidence.SignalToNoiseDb is double snr ? $"{snr:0.0} dB" : "not reported")}.",
             linkState == VehicleDiagnosticCheckState.Failed ? ArmOperations.Concat(NavigationOperations).Distinct().ToArray() : null));
 
         foreach (var blocker in evidence.ActiveTextBlockers.Where(item =>
