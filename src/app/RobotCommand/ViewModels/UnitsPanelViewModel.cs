@@ -1733,8 +1733,6 @@ internal static class UnitLinkHealthPresentation
     {
         if (link.Quality is double quality && double.IsFinite(quality))
             return $"{Math.Clamp(quality <= 1 ? quality * 100 : quality, 0, 100):0}%";
-        if (link.SnrDb is double snr && double.IsFinite(snr)) return $"{snr:0.#} dB SNR";
-        if (link.RssiDbm is double rssi && double.IsFinite(rssi)) return $"{rssi:0.#} dBm";
         if (IsSevere(link)) return "Severe";
         if (IsDegraded(link)) return "Degraded";
         if (IsReportedHealthy(link)) return "Healthy";

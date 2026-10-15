@@ -74,7 +74,7 @@ public sealed class UnitLinkHealthPresentationTests
     }
 
     [Fact]
-    public void PresentationShowsMeasuredSnrWhenPacketLossQualityIsUnavailable()
+    public void PresentationShowsReportedHealthInsteadOfRadioMetricsWhenQualityIsUnavailable()
     {
         var link = new UnitLinkObservation(
             "sik",
@@ -93,7 +93,7 @@ public sealed class UnitLinkHealthPresentationTests
         var presentation = UnitLinkHealthPresentation.Create([link]);
 
         Assert.Equal("✓", presentation.Symbol);
-        Assert.Equal("18.9 dB SNR", presentation.Value);
+        Assert.Equal("Healthy", presentation.Value);
         Assert.Equal("#32D583", presentation.Brush);
     }
 
