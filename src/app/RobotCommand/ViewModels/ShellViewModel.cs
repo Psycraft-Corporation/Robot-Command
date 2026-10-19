@@ -33,6 +33,7 @@ public sealed class ShellViewModel : ObservableObject
         SettingsViewModel settings,
         UnitsWorkspaceViewModel unitsWorkspace,
         ILocalizationService localization,
+        HoldAllViewModel holdAll,
         MyTeamViewModel? myTeam = null)
     {
         Units = units;
@@ -44,6 +45,7 @@ public sealed class ShellViewModel : ObservableObject
         UnitsWorkspace = unitsWorkspace;
         unitsWorkspace.Units.OpenRequested += (_, _) => SelectWorkspace("units");
         _localization = localization;
+        HoldAll = holdAll;
 
         var workspaces = new List<WorkspaceNavigationItem>
         {
@@ -77,6 +79,7 @@ public sealed class ShellViewModel : ObservableObject
 
     public ApplicationStatusViewModel Status { get; }
     public ManualControlViewModel ManualControl => _manualControl;
+    public HoldAllViewModel HoldAll { get; }
     public EmbeddedTerminalViewModel Terminal { get; }
     public MyTeamViewModel? MyTeam { get; }
     public UnitsWorkspaceViewModel UnitsWorkspace { get; }
@@ -282,5 +285,9 @@ public sealed class ShellViewModel : ObservableObject
         OnPropertyChanged(nameof(CurrentWorkspaceTitle));
     }
 
-    public void Dispose() => Terminal.Dispose();
+    public void Dispose()
+    {
+        Terminal.Dispose();
+        HoldAll.Dispose();
+    }
 }

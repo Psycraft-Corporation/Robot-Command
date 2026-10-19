@@ -46,12 +46,24 @@
         </ListBox>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" ZIndex="2">
+          <StackPanel Spacing="2" VerticalAlignment="Center"
+                      IsVisible="{Binding HoldAll.HasResultSummary}">
+            <TextBlock Classes="muted" FontSize="11" MaxWidth="260" TextTrimming="CharacterEllipsis"
+                       Text="{Binding HoldAll.ResultSummary}" />
+          </StackPanel>
           <Border Classes="statusPill" IsVisible="{Binding ManualControl.HasControlStatus}">
             <StackPanel Orientation="Horizontal" Spacing="7">
               <TextBlock Text="{Binding ManualControl.Session.TargetName}" />
               <TextBlock Text="{Binding ManualControl.Session.State}" />
               <Button Content="{Binding ManualControl.ControlButtonText}" Command="{Binding ManualControl.ToggleControlCommand}" />
             </StackPanel>
+          </Border>
+          <Border Classes="holdAllGlow" Classes.armed="{Binding HoldAll.IsArmed}">
+            <Button Classes="danger holdAllButton"
+                    Content="{Binding HoldAll.ButtonText}"
+                    Command="{Binding HoldAll.ClickCommand}"
+                    IsEnabled="{Binding HoldAll.CanHoldAll}"
+                    ToolTip.Tip="{Binding HoldAll.ResultDetails}" />
           </Border>
         </StackPanel>
       </Grid>

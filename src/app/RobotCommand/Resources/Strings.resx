@@ -652,4 +652,13 @@
   <data name="CameraStopVideo" xml:space="preserve"><value>Stop camera video</value></data>
   <data name="CameraCenterGimbal" xml:space="preserve"><value>Center gimbal</value></data>
   <data name="CameraDefinition" xml:space="preserve"><value>Camera definition</value></data>
+  <data name="HoldAll" xml:space="preserve"><value>Hold All</value></data>
+  <data name="ConfirmHoldAll" xml:space="preserve"><value>Confirm Hold All ({0})</value></data>
+  <data name="HoldAllNoConnectedUnits" xml:space="preserve"><value>No connected units to hold.</value></data>
+  <data name="HoldAllNoResult" xml:space="preserve"><value>No execution result returned.</value></data>
+  <data name="HoldAllResultSummary" xml:space="preserve"><value>Hold accepted by {0} of {1} units</value></data>
+  <data name="HoldAllAccepted" xml:space="preserve"><value>Accepted</value></data>
+  <data name="HoldAllRejected" xml:space="preserve"><value>Rejected</value></data>
+  <data name="HoldAllSending" xml:space="preserve"><value>Sending Hold...</value></data>
+  <data name="HoldAllSendingSummary" xml:space="preserve"><value>Sending Hold to {0} units...</value></data>
 </root>

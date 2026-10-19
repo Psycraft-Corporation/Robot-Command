@@ -325,6 +325,11 @@ internal static class AppHost
                 serviceProvider.GetRequiredService<ITerrainElevationService>(),
                 serviceProvider.GetRequiredService<IEntityStore<string, CameraSourceRecord>>()));
         services.AddSingleton<ManualControlViewModel>();
+        services.AddSingleton<HoldAllViewModel>(serviceProvider => new HoldAllViewModel(
+            serviceProvider.GetRequiredService<IOperatorCommandWorkflow>(),
+            serviceProvider.GetRequiredService<IUnitObservationWorkflow>(),
+            serviceProvider.GetRequiredService<IUiDispatcher>(),
+            serviceProvider.GetRequiredService<ILocalizationService>()));
         services.AddSingleton<OperateViewModel>();
         services.AddSingleton<EventsViewModel>();
         services.AddSingleton<CommandsViewModel>();

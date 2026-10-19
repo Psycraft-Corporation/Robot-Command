@@ -659,4 +659,13 @@
   <data name="FlightMissionExecutionPostLandingDecision" xml:space="preserve"><value>Місію завершено посадкою; виберіть «Зберегти», «Видалити» або «Продовжити».</value></data>
   <data name="FlightMissionNoCameraActions" xml:space="preserve"><value>Дії камери не додано.</value></data>
   <data name="FlightMissionCameraActionsConfigured" xml:space="preserve"><value>Налаштовано дій камери: {0}.</value></data>
+  <data name="HoldAll" xml:space="preserve"><value>Утримати всі</value></data>
+  <data name="ConfirmHoldAll" xml:space="preserve"><value>Підтвердити утримання всіх ({0})</value></data>
+  <data name="HoldAllNoConnectedUnits" xml:space="preserve"><value>Немає підключених апаратів для утримання.</value></data>
+  <data name="HoldAllNoResult" xml:space="preserve"><value>Результат виконання не отримано.</value></data>
+  <data name="HoldAllResultSummary" xml:space="preserve"><value>Утримання прийнято {0} із {1} апаратів</value></data>
+  <data name="HoldAllAccepted" xml:space="preserve"><value>Прийнято</value></data>
+  <data name="HoldAllRejected" xml:space="preserve"><value>Відхилено</value></data>
+  <data name="HoldAllSending" xml:space="preserve"><value>Надсилання утримання...</value></data>
+  <data name="HoldAllSendingSummary" xml:space="preserve"><value>Надсилання утримання {0} апаратам...</value></data>
 </root>

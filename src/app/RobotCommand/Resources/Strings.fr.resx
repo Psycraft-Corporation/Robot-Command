@@ -652,4 +652,13 @@
   <data name="FlightMissionExecutionPostLandingDecision" xml:space="preserve"><value>Mission atterrie ; choisissez Conserver, Supprimer ou Reprendre.</value></data>
   <data name="FlightMissionNoCameraActions" xml:space="preserve"><value>Aucune action cam&#233;ra ajout&#233;e.</value></data>
   <data name="FlightMissionCameraActionsConfigured" xml:space="preserve"><value>{0} actions cam&#233;ra configur&#233;es.</value></data>
+  <data name="HoldAll" xml:space="preserve"><value>Tout mettre en maintien</value></data>
+  <data name="ConfirmHoldAll" xml:space="preserve"><value>Confirmer le maintien général ({0})</value></data>
+  <data name="HoldAllNoConnectedUnits" xml:space="preserve"><value>Aucun appareil connecté à mettre en maintien.</value></data>
+  <data name="HoldAllNoResult" xml:space="preserve"><value>Aucun résultat d&apos;exécution reçu.</value></data>
+  <data name="HoldAllResultSummary" xml:space="preserve"><value>Maintien accepté par {0} appareil(s) sur {1}</value></data>
+  <data name="HoldAllAccepted" xml:space="preserve"><value>Accepté</value></data>
+  <data name="HoldAllRejected" xml:space="preserve"><value>Refusé</value></data>
+  <data name="HoldAllSending" xml:space="preserve"><value>Envoi du maintien...</value></data>
+  <data name="HoldAllSendingSummary" xml:space="preserve"><value>Envoi du maintien à {0} appareil(s)...</value></data>
 </root>

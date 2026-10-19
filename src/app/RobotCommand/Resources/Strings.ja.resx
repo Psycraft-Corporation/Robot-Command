@@ -652,4 +652,13 @@
   <data name="FlightMissionExecutionPostLandingDecision" xml:space="preserve"><value>ミッションは着陸しました。保持、削除、再開を選択してください。</value></data>
   <data name="FlightMissionNoCameraActions" xml:space="preserve"><value>カメラ操作は追加されていません。</value></data>
   <data name="FlightMissionCameraActionsConfigured" xml:space="preserve"><value>{0} 件のカメラ操作を設定済み。</value></data>
+  <data name="HoldAll" xml:space="preserve"><value>全機をホールド</value></data>
+  <data name="ConfirmHoldAll" xml:space="preserve"><value>全機ホールドを確認 ({0})</value></data>
+  <data name="HoldAllNoConnectedUnits" xml:space="preserve"><value>ホールド対象の接続機体がありません。</value></data>
+  <data name="HoldAllNoResult" xml:space="preserve"><value>実行結果が返されませんでした。</value></data>
+  <data name="HoldAllResultSummary" xml:space="preserve"><value>{1} 機中 {0} 機がホールドを受理</value></data>
+  <data name="HoldAllAccepted" xml:space="preserve"><value>受理</value></data>
+  <data name="HoldAllRejected" xml:space="preserve"><value>拒否</value></data>
+  <data name="HoldAllSending" xml:space="preserve"><value>ホールド送信中...</value></data>
+  <data name="HoldAllSendingSummary" xml:space="preserve"><value>{0} 機にホールドを送信中...</value></data>
 </root>
