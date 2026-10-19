@@ -2851,6 +2851,10 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
 
                     if (previousArmed != currentArmed)
                     {
+                        if (!currentArmed)
+                        {
+                            system.ActiveFailsafeMessage = null;
+                        }
                         AddEvent(
                             "Info",
                             "mavlink-state",
@@ -3953,25 +3957,59 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
 
         text = text.Trim();
         if (string.IsNullOrWhiteSpace(text)) return;
+        var failsafeActivated = IsFailsafeActivation(text);
+        var failsafeCleared = IsFailsafeClear(text);
         var severityValue = packet.Byte("severity", 6);
-        if (severityValue > 4) return;
-        var severity = severityValue switch
-        {
-            0 => VehicleDiagnosticSeverity.Emergency,
-            1 or 2 => VehicleDiagnosticSeverity.Critical,
-            3 => VehicleDiagnosticSeverity.Error,
-            _ => VehicleDiagnosticSeverity.Warning
-        };
+        if (severityValue > 4 && !failsafeActivated && !failsafeCleared) return;
+        var severity = failsafeActivated
+            ? VehicleDiagnosticSeverity.Warning
+            : failsafeCleared
+                ? VehicleDiagnosticSeverity.Info
+                : severityValue switch
+                {
+                    0 => VehicleDiagnosticSeverity.Emergency,
+                    1 or 2 => VehicleDiagnosticSeverity.Critical,
+                    3 => VehicleDiagnosticSeverity.Error,
+                    _ => VehicleDiagnosticSeverity.Warning
+                };
+        var displayText = failsafeActivated
+            ? $"Failsafe reported by vehicle: {text}"
+            : failsafeCleared
+                ? $"Vehicle reports the failsafe has cleared: {text}"
+                : text;
         var existing = system.RecentDiagnosticMessages.LastOrDefault(item =>
-            string.Equals(item.Text, text, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(item.Text, displayText, StringComparison.OrdinalIgnoreCase) &&
             packet.ReceivedAt - item.Timestamp < TimeSpan.FromSeconds(2));
         if (existing is null)
         {
             system.RecentDiagnosticMessages.Enqueue(new VehicleDiagnosticMessage(
-                $"{VehicleId(system.SystemId)}:statustext:{packet.ReceivedAt.ToUnixTimeMilliseconds()}:{StableTextId(text)}",
-                packet.ReceivedAt, severity, text, ConfiguredAutopilotName));
+                $"{VehicleId(system.SystemId)}:statustext:{packet.ReceivedAt.ToUnixTimeMilliseconds()}:{StableTextId(displayText)}",
+                packet.ReceivedAt, severity, displayText, failsafeActivated || failsafeCleared ? "Vehicle safety" : ConfiguredAutopilotName));
             while (system.RecentDiagnosticMessages.Count > 100) system.RecentDiagnosticMessages.Dequeue();
-            AddEvent(severity.ToString(), ConfiguredAutopilotName, text, system.SystemId);
+            AddEvent(
+                failsafeActivated ? "Warning" : severity.ToString(),
+                failsafeActivated || failsafeCleared ? "Vehicle safety" : ConfiguredAutopilotName,
+                displayText,
+                system.SystemId,
+                failsafeActivated ? "VEHICLE_FAILSAFE" : failsafeCleared ? "VEHICLE_FAILSAFE_CLEARED" : null);
+        }
+
+        if (failsafeActivated)
+        {
+            system.ActiveFailsafeMessage = text;
+            if (system.ActiveOperation is { } operation)
+            {
+                UpdateCommand(
+                    operation.CommandId,
+                    OperationalCommandState.Failed,
+                    $"{OperatorCommandLabel(operation.Command)} was interrupted because the vehicle reported a failsafe: {text}",
+                    "VEHICLE_FAILSAFE");
+                system.ActiveOperation = null;
+            }
+        }
+        else if (failsafeCleared)
+        {
+            system.ActiveFailsafeMessage = null;
         }
         if (text.StartsWith("Preflight Fail:", StringComparison.OrdinalIgnoreCase) ||
             text.StartsWith("Arming denied:", StringComparison.OrdinalIgnoreCase) ||
@@ -3982,6 +4020,37 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             system.ActiveTextBlockers[text] = packet.ReceivedAt;
         }
     }
+
+    private static bool IsFailsafeActivation(string text)
+    {
+        if (text.StartsWith("PreArm:", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("Preflight Fail:", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("Arming denied:", StringComparison.OrdinalIgnoreCase) ||
+            IsFailsafeClear(text) ||
+            !text.Contains("failsafe", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return text.Contains("activat", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("trigger", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("entering", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("entered", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("engaged", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("active", StringComparison.OrdinalIgnoreCase) ||
+               text.StartsWith("Failsafe:", StringComparison.OrdinalIgnoreCase) ||
+               text.StartsWith("Failsafe ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsFailsafeClear(string text)
+        => text.Contains("failsafe cleared", StringComparison.OrdinalIgnoreCase) ||
+           text.Contains("failsafe deactivated", StringComparison.OrdinalIgnoreCase) ||
+           text.Contains("failsafe resolved", StringComparison.OrdinalIgnoreCase) ||
+           text.Contains("failsafe ended", StringComparison.OrdinalIgnoreCase) ||
+           text.Contains("failsafe no longer active", StringComparison.OrdinalIgnoreCase) ||
+           text.Contains("failsafe inactive", StringComparison.OrdinalIgnoreCase) ||
+           text.Contains("failsafe disabled", StringComparison.OrdinalIgnoreCase) ||
+           text.Contains("cleared failsafe", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsReceiverPreArmBlocker(string text)
         => text.Contains("RC", StringComparison.OrdinalIgnoreCase) ||
@@ -4278,7 +4347,7 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         var provider = _diagnosticsProviders.TryGetValue(backend, out var selectedProvider)
             ? selectedProvider
             : _diagnosticsProviders[ConfiguredAutopilotName];
-        return provider.Build(new MavlinkDiagnosticEvidence(
+        var diagnostics = provider.Build(new MavlinkDiagnosticEvidence(
             VehicleId(system.SystemId), Definition.Id, system.SystemId, system.ComponentId,
             system.Availability, system.LastMessageAt, system.LastHeartbeatAt, AdapterFor(system) is not null,
             Armed(system), system.LandedState, adapter?.DecodeMode(system.CustomMode) ?? $"Mode 0x{system.CustomMode:X8}",
@@ -4291,6 +4360,40 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             system.Clipping0, system.Clipping1, system.Clipping2, packetLoss,
             SignalSnr(system), system.RecentDiagnosticMessages.ToArray(),
             system.ActiveTextBlockers), DateTimeOffset.UtcNow);
+        if (string.IsNullOrWhiteSpace(system.ActiveFailsafeMessage))
+        {
+            return diagnostics;
+        }
+
+        var failsafeDetail = $"Vehicle reported an active failsafe: {system.ActiveFailsafeMessage}";
+        var affectedOperations = new[]
+        {
+            OperatorCommandKind.Arm,
+            OperatorCommandKind.Takeoff,
+            OperatorCommandKind.GoTo,
+            OperatorCommandKind.ChangeAltitude,
+            OperatorCommandKind.SetHeading
+        };
+        var checks = diagnostics.Checks
+            .Where(item => !string.Equals(item.Code, "VEHICLE_FAILSAFE", StringComparison.Ordinal))
+            .Append(new VehicleDiagnosticCheck(
+                "VEHICLE_FAILSAFE",
+                "Vehicle safety",
+                "Failsafe",
+                VehicleDiagnosticCheckState.Failed,
+                failsafeDetail,
+                affectedOperations))
+            .ToArray();
+        return diagnostics with
+        {
+            OverallStatus = VehicleDiagnosticStatus.Blocked,
+            Summary = failsafeDetail,
+            ArmReadiness = VehicleDiagnosticStatus.Blocked,
+            ArmReadinessDetail = failsafeDetail,
+            NavigationReadiness = VehicleDiagnosticStatus.Blocked,
+            NavigationReadinessDetail = failsafeDetail,
+            Checks = checks
+        };
     }
 
     private LogosConnectionObservation ToObservation(SystemState system)
@@ -5473,6 +5576,7 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         public string? SignalRouteDisplayName { get; set; }
         public Dictionary<ushort, List<string>> StatusTextChunks { get; } = [];
         public Queue<VehicleDiagnosticMessage> RecentDiagnosticMessages { get; } = [];
+        public string? ActiveFailsafeMessage { get; set; }
         public Dictionary<string, DateTimeOffset> ActiveTextBlockers { get; } = new(StringComparer.OrdinalIgnoreCase);
         public ActiveOperation? ActiveOperation { get; set; }
         public Dictionary<(byte ComponentId, string Name), MavlinkParameterValue> Parameters { get; } = [];

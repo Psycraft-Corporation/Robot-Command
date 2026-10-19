@@ -451,7 +451,7 @@
   <data name="ArduPilotParametersDescription" xml:space="preserve"><value>パラメータープロファイルは現在 ArduPilot に対応していません。このパネルは共有パラメーターサービス用です。</value></data>
   <data name="ArduPilotParametersUnavailable" xml:space="preserve"><value>ArduPilot パラメーターは未対応</value></data>
   <data name="ManualControlMappingDescription" xml:space="preserve"><value>選択したコントローラーの軸と安全ボタンを割り当てます。</value></data>
-  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>最近のオートパイロット警告とエラー</value></data>
+  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>最近の機体警告と安全イベント</value></data>
   <data name="ManualControlSelectUnit" xml:space="preserve"><value>ユニット一覧でゴースト、PX4、または ArduPilot MAVLink ユニットを選択してください。</value></data>
   <data name="InspectorOperations" xml:space="preserve"><value>操作</value></data>
   <data name="MapApplySavedView" xml:space="preserve"><value>適用</value></data>

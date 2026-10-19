@@ -213,7 +213,7 @@
   <data name="ArduPilotParametersDescription" xml:space="preserve"><value>Профілі параметрів ArduPilot ще не підтримуються. Ця панель призначена для спільної служби параметрів.</value></data>
   <data name="ArduPilotParametersUnavailable" xml:space="preserve"><value>Параметри ArduPilot ще не підтримуються</value></data>
   <data name="ManualControlMappingDescription" xml:space="preserve"><value>Допоміжний режим 2: лівий стік набирає висоту та повертає; правий рухає вперед і праворуч. PX4 та ArduPilot використовують свої шляхи ручного введення MAVLink, а не Offboard. Використовуйте призначені кнопки для черги або виконання операцій апарата.</value></data>
-  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>ОСТАННІ ПОПЕРЕДЖЕННЯ ТА ПОМИЛКИ АВТОПІЛОТА</value></data>
+  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>ОСТАННІ ПОПЕРЕДЖЕННЯ ТА ПОДІЇ БЕЗПЕКИ ТРАНСПОРТНОГО ЗАСОБУ</value></data>
   <data name="ManualControlSelectUnit" xml:space="preserve"><value>Спочатку виберіть юніт Ghost, PX4 або ArduPilot MAVLink у панелі юнітів.</value></data>
   <data name="InspectorOperations" xml:space="preserve"><value>Операції</value></data>
   <data name="MapFitAll" xml:space="preserve"><value>Показати все</value></data>

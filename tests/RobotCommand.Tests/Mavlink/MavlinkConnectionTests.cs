@@ -689,6 +689,101 @@ public sealed class MavlinkConnectionTests
         await connection.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(MavlinkAutopilotProfile.Px4, MavlinkValues.MavAutopilotPx4, MavlinkValues.Px4AutoLoiterCustomMode)]
+    [InlineData(MavlinkAutopilotProfile.ArduPilot, MavlinkValues.MavAutopilotArduPilot, 4u)]
+    public async Task VehicleFailsafeStatus_FailsActiveCommandAndSurfacesGenericBlocker(
+        MavlinkAutopilotProfile profile,
+        byte mavAutopilot,
+        uint customMode)
+    {
+        var transport = new FakeTransport();
+        var commands = new EntityStore<string, OperationalCommandRecord>(item => item.Id, StringComparer.Ordinal);
+        var connection = CreateConnection(transport, autopilot: profile, commands: commands);
+        transport.OnOpen = () =>
+        {
+            transport.Emit(Heartbeat(1, autopilot: mavAutopilot, customMode: customMode));
+            transport.Emit(GlobalPosition(1, 43.7, -79.4, 500, 10));
+        };
+        transport.OnSend = payload =>
+        {
+            if (payload is [2] or [9])
+                transport.Emit(CommandAck(1, MavlinkCommandIds.DoReposition, MavlinkValues.MavResultAccepted));
+        };
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+        commands.Upsert(new OperationalCommandRecord(
+            "failsafe-go-to",
+            "GoTo",
+            "Vehicle",
+            "mavlink:mavlink:1",
+            "mavlink",
+            OperationalCommandState.InProgress,
+            "Go To",
+            "Go To pending",
+            "correlation",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow));
+
+        var result = await connection.SendOperatorCommandAsync(
+            new OperatorCommandRequest(
+                "failsafe-go-to",
+                "correlation",
+                "idempotency",
+                OperatorCommandKind.GoTo,
+                new OperatorCommandTarget("mavlink", "mavlink:mavlink:1", null, DateTimeOffset.UtcNow),
+                "test",
+                false,
+                DateTimeOffset.UtcNow,
+                Parameters: OperatorCommandParameters.GlobalGoTo(43.701, -79.401, 510, 2)),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Accepted, result.Message);
+        Assert.Equal(OperationalCommandState.InProgress, result.State);
+
+        transport.Emit(StatusText(1, "Failsafe activated: entering Hold for 5 seconds", severity: 6));
+        transport.Emit(GlobalPosition(1, 43.701, -79.401, 510, 10));
+
+        var command = Assert.Single(commands.Items);
+        Assert.Equal(OperationalCommandState.Failed, command.State);
+        Assert.Equal("VEHICLE_FAILSAFE", command.Reason);
+        Assert.Contains("vehicle reported a failsafe", command.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(profile.ToString(), command.Message, StringComparison.OrdinalIgnoreCase);
+
+        var diagnostics = Assert.Single(connection.LiveSnapshot.VehicleDiagnostics);
+        var failsafe = Assert.Single(diagnostics.Blockers.Where(item => item.Code == "VEHICLE_FAILSAFE"));
+        Assert.Contains("Vehicle reported an active failsafe", failsafe.Detail, StringComparison.Ordinal);
+        var message = Assert.Single(diagnostics.RecentMessages.Where(item => item.Source == "Vehicle safety"));
+        Assert.Contains("Failsafe reported by vehicle", message.Text, StringComparison.Ordinal);
+
+        transport.Emit(StatusText(1, "Failsafe cleared", severity: 6));
+        Assert.DoesNotContain(connection.LiveSnapshot.VehicleDiagnostics.Single().Checks,
+            item => item.Code == "VEHICLE_FAILSAFE");
+
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PreArmFailsafeWarning_DoesNotMarkVehicleFailsafeActive()
+    {
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport,
+            adapters: [new ArduPilotMavlinkAutopilotAdapter()],
+            autopilot: MavlinkAutopilotProfile.ArduPilot);
+        transport.OnOpen = () => transport.Emit(Heartbeat(
+            1,
+            autopilot: MavlinkValues.MavAutopilotArduPilot,
+            customMode: 4));
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+        transport.Emit(StatusText(1, "PreArm: Radio failsafe on"));
+
+        var diagnostics = Assert.Single(connection.LiveSnapshot.VehicleDiagnostics);
+        Assert.DoesNotContain(diagnostics.Checks, item => item.Code == "VEHICLE_FAILSAFE");
+
+        await connection.DisposeAsync();
+    }
+
     [Fact]
     public async Task ArduPilotMissionStart_ConfirmsAutoThenSendsMissionStartCommand()
     {
@@ -1709,7 +1804,7 @@ public sealed class MavlinkConnectionTests
             },
             DateTimeOffset.UtcNow);
 
-    private static MavlinkPacket StatusText(byte systemId, string text)
+    private static MavlinkPacket StatusText(byte systemId, string text, byte severity = 4)
         => new(
             2,
             3,
@@ -1718,7 +1813,7 @@ public sealed class MavlinkConnectionTests
             MavlinkMessageIds.StatusText,
             new Dictionary<string, object>
             {
-                ["severity"] = (byte)4,
+                ["severity"] = severity,
                 ["text"] = text,
                 ["id"] = (ushort)0,
                 ["chunk_seq"] = (byte)0

@@ -309,7 +309,7 @@
   <data name="ArduPilotParametersDescription" xml:space="preserve"><value>Parameter profiles are not supported for ArduPilot yet. This panel is reserved for the shared parameter service.</value></data>
   <data name="ArduPilotParametersUnavailable" xml:space="preserve"><value>ArduPilot parameters not supported yet</value></data>
   <data name="ManualControlMappingDescription" xml:space="preserve"><value>Map axes and safety buttons for the selected controller.</value></data>
-  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>RECENT AUTOPILOT WARNINGS AND ERRORS</value></data>
+  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>RECENT VEHICLE WARNINGS AND SAFETY EVENTS</value></data>
   <data name="ManualControlSelectUnit" xml:space="preserve"><value>Select one Ghost, PX4, or ArduPilot MAVLink unit in the Units rail.</value></data>
   <data name="InspectorOperations" xml:space="preserve"><value>Operations</value></data>
   <data name="MapFitAll" xml:space="preserve"><value>Fit all</value></data>
