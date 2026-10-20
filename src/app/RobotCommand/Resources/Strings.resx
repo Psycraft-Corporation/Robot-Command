@@ -661,4 +661,13 @@
   <data name="HoldAllRejected" xml:space="preserve"><value>Rejected</value></data>
   <data name="HoldAllSending" xml:space="preserve"><value>Sending Hold...</value></data>
   <data name="HoldAllSendingSummary" xml:space="preserve"><value>Sending Hold to {0} units...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>RTH All</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>Confirm {0} ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>No connected units.</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>No execution result returned.</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{0} accepted by {1} of {2} units</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>Accepted</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>Rejected</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>Sending {0}...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>Sending {0} to {1} units...</value></data>
 </root>

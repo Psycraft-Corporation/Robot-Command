@@ -661,4 +661,13 @@
   <data name="HoldAllRejected" xml:space="preserve"><value>Refusé</value></data>
   <data name="HoldAllSending" xml:space="preserve"><value>Envoi du maintien...</value></data>
   <data name="HoldAllSendingSummary" xml:space="preserve"><value>Envoi du maintien à {0} appareil(s)...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>Retour maison global</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>Confirmer {0} ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>Aucun appareil connecté.</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>Aucun résultat d'exécution reçu.</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{0} accepté par {1} appareil(s) sur {2}</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>Accepté</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>Refusé</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>Envoi de {0}...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>Envoi de {0} à {1} appareil(s)...</value></data>
 </root>

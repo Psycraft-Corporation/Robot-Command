@@ -1727,7 +1727,8 @@ internal static class UnitLinkHealthPresentation
 
     private static bool IsReportedHealthy(UnitLinkObservation link)
         => link.Health.Equals("Healthy", StringComparison.OrdinalIgnoreCase) ||
-           link.Health.Equals("Online", StringComparison.OrdinalIgnoreCase);
+           link.Health.Equals("Online", StringComparison.OrdinalIgnoreCase) ||
+           link.Connected && !link.IsStale && link.State.Equals("Online", StringComparison.OrdinalIgnoreCase);
 
     private static string QualityOrHealth(UnitLinkObservation link)
     {
@@ -2056,7 +2057,7 @@ public sealed class UnitConnectionChipViewModel
         var lastSeen = connection.LastSeen is { } seen ? $" Last seen: {seen:yyyy-MM-dd HH:mm:ss} UTC." : " Last seen: not reported.";
         var linkDetails = link is null
             ? "Signal metrics were not reported."
-            : $"RSSI {Format(link.RssiDbm, "dBm")}; SNR {Format(link.SnrDb, "dB")}; quality {FormatQuality(link.Quality)}; packet loss {Format(link.PacketLoss, "%")}; latency {Format(link.LatencyMilliseconds, "ms")}.";
+            : $"Link health: {link.Health}; RSSI {Format(link.RssiDbm, "dBm")}; SNR {Format(link.SnrDb, "dB")}; quality {FormatQuality(link.Quality)}; packet loss {Format(link.PacketLoss, "%")}; latency {Format(link.LatencyMilliseconds, "ms")}.";
         var tooltip = $"{connection.Name} · {connection.Backend} · {connection.State}. " +
                       (string.IsNullOrWhiteSpace(roles) ? "No authority role assigned. " : $"Authority: {roles}. ") +
                       $"Target: {connection.Target}. {linkDetails}{lastSeen}";

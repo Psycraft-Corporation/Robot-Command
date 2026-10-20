@@ -47,9 +47,9 @@
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" ZIndex="2">
           <StackPanel Spacing="2" VerticalAlignment="Center"
-                      IsVisible="{Binding HoldAll.HasResultSummary}">
+                      IsVisible="{Binding EmergencyActions.HasResultSummary}">
             <TextBlock Classes="muted" FontSize="11" MaxWidth="260" TextTrimming="CharacterEllipsis"
-                       Text="{Binding HoldAll.ResultSummary}" />
+                       Text="{Binding EmergencyActions.ResultSummary}" />
           </StackPanel>
           <Border Classes="statusPill" IsVisible="{Binding ManualControl.HasControlStatus}">
             <StackPanel Orientation="Horizontal" Spacing="7">
@@ -58,12 +58,19 @@
               <Button Content="{Binding ManualControl.ControlButtonText}" Command="{Binding ManualControl.ToggleControlCommand}" />
             </StackPanel>
           </Border>
-          <Border Classes="holdAllGlow" Classes.armed="{Binding HoldAll.IsArmed}">
-            <Button Classes="danger holdAllButton"
-                    Content="{Binding HoldAll.ButtonText}"
-                    Command="{Binding HoldAll.ClickCommand}"
-                    IsEnabled="{Binding HoldAll.CanHoldAll}"
-                    ToolTip.Tip="{Binding HoldAll.ResultDetails}" />
+          <Border Classes="emergencyActionGlow" Classes.armed="{Binding EmergencyActions.IsHoldAllArmed}">
+            <Button Classes="danger emergencyActionButton"
+                    Content="{Binding EmergencyActions.HoldAllButtonText}"
+                    Command="{Binding EmergencyActions.HoldAllCommand}"
+                    IsEnabled="{Binding EmergencyActions.CanDispatch}"
+                    ToolTip.Tip="{Binding EmergencyActions.ResultDetails}" />
+          </Border>
+          <Border Classes="emergencyActionGlow" Classes.armed="{Binding EmergencyActions.IsReturnToHomeAllArmed}">
+            <Button Classes="danger emergencyActionButton"
+                    Content="{Binding EmergencyActions.ReturnToHomeAllButtonText}"
+                    Command="{Binding EmergencyActions.ReturnToHomeAllCommand}"
+                    IsEnabled="{Binding EmergencyActions.CanDispatch}"
+                    ToolTip.Tip="{Binding EmergencyActions.ResultDetails}" />
           </Border>
         </StackPanel>
       </Grid>

@@ -307,22 +307,22 @@
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
 
-  <Style Selector="Button.holdAllButton">
+  <Style Selector="Button.emergencyActionButton">
     <Setter Property="MinWidth" Value="104" />
     <Setter Property="MinHeight" Value="38" />
   </Style>
 
-  <Style Selector="Border.holdAllGlow">
+  <Style Selector="Border.emergencyActionGlow">
     <Setter Property="CornerRadius" Value="6" />
     <Setter Property="Padding" Value="1" />
   </Style>
 
-  <Style Selector="Border.holdAllGlow.armed">
+  <Style Selector="Border.emergencyActionGlow.armed">
     <Setter Property="Background" Value="#F05252" />
     <Setter Property="BoxShadow" Value="0 0 14 3 #B3F05252" />
   </Style>
 
-  <Style Selector="Border.holdAllGlow.armed Button.holdAllButton">
+  <Style Selector="Border.emergencyActionGlow.armed Button.emergencyActionButton">
     <Setter Property="Background" Value="#F05252" />
     <Setter Property="BorderBrush" Value="#FFB4B4" />
     <Setter Property="BorderThickness" Value="2" />

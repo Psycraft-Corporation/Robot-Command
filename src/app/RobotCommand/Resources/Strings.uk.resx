@@ -668,4 +668,13 @@
   <data name="HoldAllRejected" xml:space="preserve"><value>Відхилено</value></data>
   <data name="HoldAllSending" xml:space="preserve"><value>Надсилання утримання...</value></data>
   <data name="HoldAllSendingSummary" xml:space="preserve"><value>Надсилання утримання {0} апаратам...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>Повернути всі додому</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>Підтвердити {0} ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>Немає підключених апаратів.</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>Результат виконання не отримано.</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{0} прийнято {1} із {2} апаратів</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>Прийнято</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>Відхилено</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>Надсилання {0}...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>Надсилання {0} {1} апаратам...</value></data>
 </root>

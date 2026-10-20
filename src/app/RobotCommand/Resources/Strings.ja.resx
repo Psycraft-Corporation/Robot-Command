@@ -661,4 +661,13 @@
   <data name="HoldAllRejected" xml:space="preserve"><value>拒否</value></data>
   <data name="HoldAllSending" xml:space="preserve"><value>ホールド送信中...</value></data>
   <data name="HoldAllSendingSummary" xml:space="preserve"><value>{0} 機にホールドを送信中...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>全機をホームへ</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>{0} を確認 ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>接続中の機体がありません。</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>実行結果が返されませんでした。</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{2} 機中 {1} 機が {0} を受理</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>受理</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>拒否</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>{0} 送信中...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>{1} 機に {0} を送信中...</value></data>
 </root>

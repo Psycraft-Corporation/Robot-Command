@@ -7,7 +7,7 @@ using Xunit;
 
 namespace RobotCommand.Tests;
 
-public sealed class HoldAllViewModelTests
+public sealed class EmergencyActionsViewModelTests
 {
     [Fact]
     public async Task TwoClicksAttemptHoldForEveryConnectedUnitAndReportIndividualResults()
@@ -26,21 +26,21 @@ public sealed class HoldAllViewModelTests
             Unit("offline", ManagedConnectionState.Offline, isGhost: false));
         using var viewModel = Create(workflow, units);
 
-        Assert.True(viewModel.CanHoldAll);
-        await viewModel.HandleButtonClickAsync();
-        Assert.True(viewModel.IsArmed);
+        Assert.True(viewModel.CanDispatch);
+        await viewModel.ClickHoldAllAsync();
+        Assert.True(viewModel.IsHoldAllArmed);
         Assert.Equal(5, viewModel.SecondsRemaining);
         Assert.Empty(workflow.QueuedUnits);
 
-        await viewModel.HandleButtonClickAsync();
+        await viewModel.ClickHoldAllAsync();
 
-        Assert.False(viewModel.IsArmed);
+        Assert.False(viewModel.IsHoldAllArmed);
         Assert.Equal(["dracula", "ghost"], workflow.QueuedUnits);
         Assert.All(workflow.Requests, request => Assert.Equal(OperatorWorkflowCommandKind.Hold, request.Command));
         Assert.Collection(viewModel.Results,
             result => Assert.True(result.Accepted),
             result => Assert.False(result.Accepted));
-        Assert.Equal("Hold accepted by 1 of 2 units", viewModel.ResultSummary);
+        Assert.Equal("Hold All accepted by 1 of 2 units", viewModel.ResultSummary);
         Assert.Contains("Dracula: Accepted", viewModel.ResultDetails, StringComparison.Ordinal);
         Assert.Contains("Ghost: Rejected", viewModel.ResultDetails, StringComparison.Ordinal);
     }
@@ -55,8 +55,8 @@ public sealed class HoldAllViewModelTests
             Unit("bat", ManagedConnectionState.Online, isGhost: false));
         using var viewModel = Create(workflow, units);
 
-        await viewModel.HandleButtonClickAsync();
-        await viewModel.HandleButtonClickAsync();
+        await viewModel.ClickHoldAllAsync();
+        await viewModel.ClickHoldAllAsync();
 
         Assert.Equal(["bat", "dracula", "ghost"], workflow.QueuedUnits);
         Assert.Equal(["bat", "dracula"], workflow.ExecutedUnits);
@@ -75,8 +75,8 @@ public sealed class HoldAllViewModelTests
             Unit("bat", ManagedConnectionState.Online, isGhost: false));
         using var viewModel = Create(workflow, units);
 
-        await viewModel.HandleButtonClickAsync();
-        await viewModel.HandleButtonClickAsync();
+        await viewModel.ClickHoldAllAsync();
+        await viewModel.ClickHoldAllAsync();
 
         Assert.Equal(["bat", "dracula", "ghost"], workflow.QueuedUnits);
         Assert.Equal(["bat", "dracula", "ghost"], workflow.ExecutedUnits);
@@ -91,14 +91,39 @@ public sealed class HoldAllViewModelTests
         var units = new MutableUnitObservationWorkflow(Unit("dracula", ManagedConnectionState.Online, isGhost: false));
         using var viewModel = Create(workflow, units, TimeSpan.FromMilliseconds(250));
 
-        await viewModel.HandleButtonClickAsync();
-        Assert.True(viewModel.IsArmed);
-        await WaitUntilAsync(() => !viewModel.IsArmed);
+        await viewModel.ClickHoldAllAsync();
+        Assert.True(viewModel.IsHoldAllArmed);
+        await WaitUntilAsync(() => !viewModel.IsHoldAllArmed);
 
-        await viewModel.HandleButtonClickAsync();
+        await viewModel.ClickHoldAllAsync();
 
-        Assert.True(viewModel.IsArmed);
+        Assert.True(viewModel.IsHoldAllArmed);
         Assert.Empty(workflow.QueuedUnits);
+    }
+
+    [Fact]
+    public async Task ArmingOtherActionDisarmsFirstAndSecondClickDispatchesOnlyNewAction()
+    {
+        var workflow = new RecordingOperatorWorkflow();
+        var units = new MutableUnitObservationWorkflow(
+            Unit("dracula", ManagedConnectionState.Online, isGhost: false),
+            Unit("ghost", ManagedConnectionState.Online, isGhost: true));
+        using var viewModel = Create(workflow, units);
+
+        await viewModel.ClickHoldAllAsync();
+        Assert.True(viewModel.IsHoldAllArmed);
+        await viewModel.ClickReturnToHomeAllAsync();
+
+        Assert.False(viewModel.IsHoldAllArmed);
+        Assert.True(viewModel.IsReturnToHomeAllArmed);
+        Assert.Empty(workflow.QueuedUnits);
+
+        await viewModel.ClickReturnToHomeAllAsync();
+
+        Assert.False(viewModel.IsReturnToHomeAllArmed);
+        Assert.Equal([OperatorWorkflowCommandKind.ReturnHome, OperatorWorkflowCommandKind.ReturnHome],
+            workflow.Requests.Select(request => request.Command));
+        Assert.Equal(["dracula", "ghost"], workflow.QueuedUnits);
     }
 
     [Fact]
@@ -107,12 +132,12 @@ public sealed class HoldAllViewModelTests
         var workflow = new RecordingOperatorWorkflow { ExecutionGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
         var units = new MutableUnitObservationWorkflow(Unit("dracula", ManagedConnectionState.Online, isGhost: false));
         using var viewModel = Create(workflow, units);
-        await viewModel.HandleButtonClickAsync();
+        await viewModel.ClickHoldAllAsync();
 
-        var dispatch = viewModel.HandleButtonClickAsync();
+        var dispatch = viewModel.ClickHoldAllAsync();
         await WaitUntilAsync(() => viewModel.IsDispatching);
-        Assert.Equal("Sending Hold to 1 units...", viewModel.ResultSummary);
-        await viewModel.HandleButtonClickAsync();
+        Assert.Equal("Sending Hold All to 1 units...", viewModel.ResultSummary);
+        await viewModel.ClickHoldAllAsync();
         Assert.Single(workflow.QueuedUnits);
 
         workflow.ExecutionGate.SetResult();
@@ -127,11 +152,12 @@ public sealed class HoldAllViewModelTests
             new RecordingOperatorWorkflow(),
             new MutableUnitObservationWorkflow(Unit("offline", ManagedConnectionState.Offline, isGhost: false)));
 
-        Assert.False(viewModel.CanHoldAll);
-        Assert.False(viewModel.ClickCommand.CanExecute(null));
+        Assert.False(viewModel.CanDispatch);
+        Assert.False(viewModel.HoldAllCommand.CanExecute(null));
+        Assert.False(viewModel.ReturnToHomeAllCommand.CanExecute(null));
     }
 
-    private static HoldAllViewModel Create(
+    private static EmergencyActionsViewModel Create(
         RecordingOperatorWorkflow workflow,
         MutableUnitObservationWorkflow units,
         TimeSpan? window = null)
@@ -170,14 +196,15 @@ public sealed class HoldAllViewModelTests
         private static readonly IReadOnlyDictionary<string, string> Values = new Dictionary<string, string>
         {
             ["HoldAll"] = "Hold All",
-            ["ConfirmHoldAll"] = "Confirm Hold All ({0})",
-            ["HoldAllNoConnectedUnits"] = "No connected units to hold.",
-            ["HoldAllNoResult"] = "No execution result returned.",
-            ["HoldAllResultSummary"] = "Hold accepted by {0} of {1} units",
-            ["HoldAllAccepted"] = "Accepted",
-            ["HoldAllRejected"] = "Rejected",
-            ["HoldAllSending"] = "Sending Hold...",
-            ["HoldAllSendingSummary"] = "Sending Hold to {0} units..."
+            ["ReturnToHomeAll"] = "RTH All",
+            ["EmergencyConfirm"] = "Confirm {0} ({1})",
+            ["EmergencyNoConnectedUnits"] = "No connected units.",
+            ["EmergencyNoResult"] = "No execution result returned.",
+            ["EmergencyResultSummary"] = "{0} accepted by {1} of {2} units",
+            ["EmergencyAccepted"] = "Accepted",
+            ["EmergencyRejected"] = "Rejected",
+            ["EmergencySending"] = "Sending {0}...",
+            ["EmergencySendingSummary"] = "Sending {0} to {1} units..."
         };
 
         public event PropertyChangedEventHandler? PropertyChanged

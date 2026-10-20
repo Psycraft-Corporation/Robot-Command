@@ -662,4 +662,13 @@
   <data name="HoldAllRejected" xml:space="preserve"><value>거부됨</value></data>
   <data name="HoldAllSending" xml:space="preserve"><value>홀드 전송 중...</value></data>
   <data name="HoldAllSendingSummary" xml:space="preserve"><value>{0}대에 홀드 전송 중...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>전체 홈 복귀</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>{0} 확인 ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>연결된 기체가 없습니다.</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>실행 결과가 반환되지 않았습니다.</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{2}대 중 {1}대가 {0}을 수락했습니다</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>수락됨</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>거부됨</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>{0} 전송 중...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>{1}대에 {0} 전송 중...</value></data>
 </root>
