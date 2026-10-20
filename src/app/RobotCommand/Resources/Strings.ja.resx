@@ -174,6 +174,8 @@
   <data name="FormationHold" xml:space="preserve"><value>ホールド</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>チーム位置</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>編隊を移動</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>チーム移動を使うには編隊をロックしてください。</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>利用できる編隊がありません。</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>編隊高度を変更</value></data>
   <data name="FormationRotate" xml:space="preserve"><value>編隊を回転</value></data>
   <data name="FormationScale" xml:space="preserve"><value>編隊サイズ</value></data>

@@ -482,6 +482,8 @@
   <data name="FormationHold" xml:space="preserve"><value>Maintenir la formation</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>Position de l&apos;Ã©quipe</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>DÃ©placer la formation</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>Verrouillez la formation d’équipe pour utiliser le déplacement d’équipe.</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>Aucune formation n’est disponible.</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>Changer l&apos;altitude de formation</value></data>
   <data name="FormationLatitude" xml:space="preserve"><value>Latitude</value></data>
   <data name="FormationLongitude" xml:space="preserve"><value>Longitude</value></data>

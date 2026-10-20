@@ -342,6 +342,8 @@
   <data name="FormationHold" xml:space="preserve"><value>Утримувати формацію</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>Позиція команди</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>Перемістити формацію</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>Заблокуйте формацію команди, щоб перемістити її.</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>Немає доступних формацій.</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>Змінити висоту формації</value></data>
   <data name="FormationLatitude" xml:space="preserve"><value>Широта</value></data>
   <data name="FormationLongitude" xml:space="preserve"><value>Довгота</value></data>

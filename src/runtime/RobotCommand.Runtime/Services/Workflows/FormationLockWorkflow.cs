@@ -1743,7 +1743,10 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
                     state.Latitude, state.Longitude, state.Altitude, state.TargetLatitude, state.TargetLongitude, state.TargetAltitude,
                     memberSnapshots, state.Findings, interruption, DateTimeOffset.UtcNow,
                     state.RotationDegrees, state.TargetRotationDegrees, state.Scale * 100d, state.TargetScale * 100d, allConverged,
-                    state.InterruptionCode);
+                    state.InterruptionCode)
+                {
+                    LockId = state.LockId
+                };
             }
         }
         NotifyChanged();

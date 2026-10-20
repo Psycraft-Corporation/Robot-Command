@@ -526,6 +526,8 @@
   <data name="FormationHold" xml:space="preserve"><value>Hold formation</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>Team position</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>Move formation</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>Lock the Team formation to use Team Go To.</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>No formation options are available.</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>Change formation altitude</value></data>
   <data name="FormationLatitude" xml:space="preserve"><value>Latitude</value></data>
   <data name="FormationLongitude" xml:space="preserve"><value>Longitude</value></data>

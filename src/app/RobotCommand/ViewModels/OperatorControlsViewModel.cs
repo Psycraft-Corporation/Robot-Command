@@ -406,6 +406,8 @@ public sealed class OperatorControlsViewModel : ObservableObject
             ? TargetUnitIds
             : _selectedVehicleId is null ? [] : [_selectedVehicleId];
 
+    public IReadOnlyList<string> SelectedCommandUnitIds => SelectedCommandVehicleIds;
+
     private IReadOnlyList<string> TargetUnitIds => _targetScope?.Current.UnitIds is { Count: > 0 } ids
         ? ids
         : _selection.SelectedUnitIds;
@@ -726,6 +728,9 @@ public sealed class OperatorControlsViewModel : ObservableObject
         get => _statusMessage;
         private set => SetProperty(ref _statusMessage, value);
     }
+
+    public void ReportMapContextStatus(string message)
+        => StatusMessage = message;
 
     public string RejectedCommandMessage
     {
@@ -1309,12 +1314,21 @@ public sealed class OperatorControlsViewModel : ObservableObject
 
     private async Task PrepareMapAssemblyCommandAsync(object? parameter)
     {
-        if (parameter is not MapAssemblyRequest request || !HasMultiUnitSelection)
+        if (parameter is not MapAssemblyRequest request)
             return;
+
+        if (!HasMultiUnitSelection ||
+            request.Scope is { Kind: not MapContextScopeKind.UnitSelection } ||
+            request.Scope is { } capturedScope && !capturedScope.Matches(CurrentMapUnitSelectionScope()))
+        {
+            StatusMessage = "Selection changed. Reopen the map menu and try again.";
+            return;
+        }
 
         var provider = _formationProviders.FirstOrDefault(item =>
             string.Equals(item.Id, request.FormationId, StringComparison.OrdinalIgnoreCase));
-        var units = TargetUnitIds
+        var targetUnitIds = request.Scope?.UnitIds ?? TargetUnitIds;
+        var units = targetUnitIds
             .Select(id => _vehicles.TryGet(id, out var vehicle) ? vehicle : null)
             .Where(vehicle => vehicle is not null)
             .Cast<VehicleRecord>()
@@ -1339,13 +1353,21 @@ public sealed class OperatorControlsViewModel : ObservableObject
             await QueueAsync(
                 OperatorCommandKind.GoTo,
                 parameters,
-                 $"Assemble {TargetUnitIds.Count} units - {calculation.DisplayName}",
+                $"Assemble {targetUnitIds.Count} units - {calculation.DisplayName}",
                  CancellationToken.None);
         }
         catch (Exception ex)
         {
             StatusMessage = $"Formation preparation failed: {ex.Message}";
         }
+    }
+
+    private MapContextScope CurrentMapUnitSelectionScope()
+    {
+        var targetScope = _targetScope?.Current;
+        return targetScope?.Kind == OperatorTargetScopeKind.Team
+            ? new MapContextScope(MapContextScopeKind.Team, targetScope.UnitIds, targetScope.TargetId)
+            : new MapContextScope(MapContextScopeKind.UnitSelection, TargetUnitIds.ToArray());
     }
 
     private VehicleTelemetryRecord? LatestTelemetry(string vehicleId)

@@ -51,6 +51,8 @@ public sealed class UnitsPanelViewModel : ObservableObject
     private RuntimeRecord? _selectedUnit;
     private UnitListItemViewModel? _selectedUnitItem;
     private bool _isCreatingGhost;
+    private int _formationUiRefreshPending;
+    private int _formationUiRefreshDirty;
     private int _ghostCount = 1;
     private string _teamStatus = string.Empty;
     private bool _isApplyingTeamLayout;
@@ -921,6 +923,9 @@ public sealed class UnitsPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(HasTeamStatus));
     }
 
+    public void ReportMapContextStatus(string message)
+        => SetTeamStatus(message);
+
     private void OnLocalizationChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         foreach (var row in Units)
@@ -1509,17 +1514,36 @@ public sealed class UnitsPanelViewModel : ObservableObject
 
     private void OnFormationWorkflowChanged(object? sender, EventArgs e)
     {
-        // Formation state is published by the Runtime controller thread. Keep
-        // all Avalonia-bound property notifications on the UI dispatcher so a
-        // 60 Hz formation update cannot freeze the desktop or race the unit
-        // list while the Ghost physics loop is running.
-        if (_dispatcher.CheckAccess())
+        // Formation snapshots can publish faster than the UI can process every
+        // notification. Keep one latest-value refresh queued at background
+        // priority, then yield before scheduling another if it became dirty.
+        Volatile.Write(ref _formationUiRefreshDirty, 1);
+        QueueFormationUiRefresh();
+    }
+
+    private void QueueFormationUiRefresh()
+    {
+        if (Interlocked.Exchange(ref _formationUiRefreshPending, 1) != 0)
         {
-            OnFormationChanged();
             return;
         }
 
-        _ = _dispatcher.InvokeAsync(OnFormationChanged);
+        _dispatcher.Post(() =>
+        {
+            Interlocked.Exchange(ref _formationUiRefreshDirty, 0);
+            try
+            {
+                OnFormationChanged();
+            }
+            finally
+            {
+                Volatile.Write(ref _formationUiRefreshPending, 0);
+                if (Volatile.Read(ref _formationUiRefreshDirty) != 0)
+                {
+                    QueueFormationUiRefresh();
+                }
+            }
+        });
     }
 
     private string? SelectedRuntimeId(IReadOnlyList<RuntimeRecord> records)

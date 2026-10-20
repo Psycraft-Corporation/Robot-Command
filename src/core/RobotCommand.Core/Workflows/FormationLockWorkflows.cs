@@ -103,6 +103,9 @@ public sealed record FormationLockSnapshot(
     bool IsConverged = true,
     string? InterruptionCode = null)
 {
+    /// <summary>Identity of the active lock session, when one exists.</summary>
+    public string? LockId { get; init; }
+
     public static FormationLockSnapshot Unlocked { get; } = new(
         null, null, FormationLockState.Unlocked, null, null, null, null, null, null,
         [], [], null, DateTimeOffset.UtcNow);

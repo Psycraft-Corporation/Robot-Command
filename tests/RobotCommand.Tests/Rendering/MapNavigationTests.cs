@@ -159,12 +159,56 @@ public sealed class MapNavigationTests
         var root = FindRepositoryRoot();
         var mapControl = File.ReadAllText(Path.Combine(
             root, "src", "app", "RobotCommand", "Controls", "NativeOperationalMapControl.cs"));
+        var refreshMethod = mapControl[mapControl.IndexOf("private void RefreshMapContextMenu()", StringComparison.Ordinal)..];
+        refreshMethod = refreshMethod[..refreshMethod.IndexOf("private void BuildMapContextActionMenu", StringComparison.Ordinal)];
 
-        Assert.Contains("_mapContextMenuSignature", mapControl, StringComparison.Ordinal);
-        Assert.Contains("if (string.Equals(signature, _mapContextMenuSignature", mapControl, StringComparison.Ordinal);
-        Assert.Contains("_mapContextMenu.Items.Clear();", mapControl, StringComparison.Ordinal);
-        Assert.Contains("Header = \"Queue Go to here\"", mapControl, StringComparison.Ordinal);
-        Assert.Contains("Header = \"Queue Set heading here\"", mapControl, StringComparison.Ordinal);
+        Assert.Contains("if (!_mapContextMenuItemsBuilt)", refreshMethod, StringComparison.Ordinal);
+        Assert.DoesNotContain("Items.Clear", refreshMethod, StringComparison.Ordinal);
+        Assert.Contains("AddMapContextCommand(\"Queue Go to here\"", mapControl, StringComparison.Ordinal);
+        Assert.Contains("AddMapContextCommand(\"Queue Set heading here\"", mapControl, StringComparison.Ordinal);
+        Assert.Contains("UpdateMapContextReviewMenu();", refreshMethod, StringComparison.Ordinal);
+        Assert.Contains("MapTeamGoToLockRequired", mapControl, StringComparison.Ordinal);
+        Assert.Contains("IsMapContextScopeCurrent()", mapControl, StringComparison.Ordinal);
+        Assert.Contains("_mapContextScope = scope", mapControl, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MapContextScopeMatchesOnlyTheCapturedSelectionAndTeamLockSession()
+    {
+        var team = new MapContextScope(MapContextScopeKind.Team, ["unit-a", "unit-b"], "team-a", "lock-1", true);
+
+        Assert.True(team.Matches(new MapContextScope(MapContextScopeKind.Team, ["unit-a", "unit-b"], "team-a", "lock-1", true)));
+        Assert.False(team.Matches(new MapContextScope(MapContextScopeKind.Team, ["unit-a", "unit-b"], "team-a", "lock-2", true)));
+        Assert.False(team.Matches(new MapContextScope(MapContextScopeKind.Team, ["unit-a", "unit-b"], "team-a", "lock-1", false)));
+        Assert.False(team.Matches(new MapContextScope(MapContextScopeKind.UnitSelection, ["unit-a", "unit-b"])));
+        Assert.False(team.Matches(new MapContextScope(MapContextScopeKind.Team, ["unit-b", "unit-a"], "team-a", "lock-1", true)));
+    }
+
+    [Fact]
+    public void MapContextMenuResolvesTeamBeforeMemberSelectionAndInvalidatesOnScopeChanges()
+    {
+        var root = FindRepositoryRoot();
+        var mapControl = File.ReadAllText(Path.Combine(
+            root, "src", "app", "RobotCommand", "Controls", "NativeOperationalMapControl.cs"));
+        var resolver = mapControl[mapControl.IndexOf("private MapContextScope? ResolveMapContextScope()", StringComparison.Ordinal)..];
+        resolver = resolver[..resolver.IndexOf("private void ReportMapContextStatus", StringComparison.Ordinal)];
+
+        Assert.True(resolver.IndexOf("SelectedTeam", StringComparison.Ordinal) < resolver.IndexOf("SelectedCommandUnitIds", StringComparison.Ordinal));
+        Assert.Contains("FormationLockId: _mapUnitsPanel.Formation.LockId", resolver, StringComparison.Ordinal);
+        Assert.Contains("UnitSelectionChanged += OnMapUnitsSelectionChanged", mapControl, StringComparison.Ordinal);
+        Assert.Contains("UnitSelectionChanged -= OnMapUnitsSelectionChanged", mapControl, StringComparison.Ordinal);
+        Assert.Contains("CancelMapInteraction();", mapControl, StringComparison.Ordinal);
+        Assert.Contains("capturedScope.Matches(ResolveMapContextScope())", mapControl, StringComparison.Ordinal);
+        Assert.Contains("_mapUnitsPanelRefreshPending", mapControl, StringComparison.Ordinal);
+        Assert.Contains("_mapUnitsPanelRefreshDirty", mapControl, StringComparison.Ordinal);
+        Assert.DoesNotContain("while (Interlocked.Exchange(ref _mapUnitsPanelRefreshDirty", mapControl, StringComparison.Ordinal);
+
+        var unitsPanel = File.ReadAllText(Path.Combine(
+            root, "src", "app", "RobotCommand", "ViewModels", "UnitsPanelViewModel.cs"));
+        Assert.Contains("_formationUiRefreshPending", unitsPanel, StringComparison.Ordinal);
+        Assert.Contains("_formationUiRefreshDirty", unitsPanel, StringComparison.Ordinal);
+        Assert.Contains("_dispatcher.Post(() =>", unitsPanel, StringComparison.Ordinal);
+        Assert.DoesNotContain("while (Interlocked.Exchange(ref _formationUiRefreshDirty", unitsPanel, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -178,6 +222,22 @@ public sealed class MapNavigationTests
         Assert.Contains("sourceMenu.Closed -= reopenConfirmationMenu", mapControl, StringComparison.Ordinal);
         Assert.Contains("DispatcherPriority.Background", mapControl, StringComparison.Ordinal);
         Assert.Contains("OpenMapContextMenu(default, target, awaitingConfirmation: true)", mapControl, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TeamGoToConfirmationIsNotCancelledByOperatorOnlyPreparationState()
+    {
+        var root = FindRepositoryRoot();
+        var mapControl = File.ReadAllText(Path.Combine(
+            root, "src", "app", "RobotCommand", "Controls", "NativeOperationalMapControl.cs"));
+        mapControl = mapControl.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        Assert.Contains("_mapTeamCommandPreparing = ReferenceEquals(command, _mapUnitsPanel?.PrepareMapTeamGoToCommand)", mapControl, StringComparison.Ordinal);
+        Assert.Contains("_mapUnitsPanel?.PendingFormationOperation is null &&\n                !_mapTeamCommandPreparing", mapControl, StringComparison.Ordinal);
+        var unitsPanelCallback = mapControl[mapControl.IndexOf("private void OnMapUnitsPanelPropertyChanged", StringComparison.Ordinal)..];
+        Assert.Contains("_mapAwaitingConfirmation &&\n                         !_mapTeamCommandPreparing &&", unitsPanelCallback, StringComparison.Ordinal);
+        Assert.Contains("_mapUnitsPanel?.PendingFormationOperation is not null)))", mapControl, StringComparison.Ordinal);
+        Assert.Contains("\"Preparing Team command...\"", mapControl, StringComparison.Ordinal);
     }
 
     [Fact]

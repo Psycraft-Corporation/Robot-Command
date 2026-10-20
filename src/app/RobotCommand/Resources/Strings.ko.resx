@@ -481,6 +481,8 @@
   <data name="FormationHold" xml:space="preserve"><value>형성 유지</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>Team position</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>형성 이동</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>팀 이동을 사용하려면 대형을 잠그세요.</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>사용 가능한 대형이 없습니다.</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>형성 고도 변경</value></data>
   <data name="FormationLatitude" xml:space="preserve"><value>Latitude</value></data>
   <data name="FormationLongitude" xml:space="preserve"><value>Longitude</value></data>
