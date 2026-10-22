@@ -156,7 +156,24 @@ public sealed class FormationLockWorkflowTests
             Ghost("ghost-2", 43.70010, -79.39990, 20));
         var teams = new UnitTeamWorkflow(Path.GetTempPath(), units);
         var team = await teams.CreateAsync(["ghost-1", "ghost-2"]);
-        var ghosts = new RecordingGhostService();
+        var ghosts = new RecordingGhostService((vehicleId, target) =>
+        {
+            if (!units.TryGet(vehicleId, out var unit) || unit?.Telemetry is not { } telemetry) return;
+            units.Update(unit with
+            {
+                Telemetry = telemetry with
+                {
+                    LatitudeDegrees = target.LatitudeDegrees,
+                    LongitudeDegrees = target.LongitudeDegrees,
+                    AltitudeAglMetres = target.AltitudeAglMetres,
+                    VelocityNorthMetresPerSecond = target.VelocityNorthMetresPerSecond + target.CorrectionNorthMetresPerSecond,
+                    VelocityEastMetresPerSecond = target.VelocityEastMetresPerSecond + target.CorrectionEastMetresPerSecond,
+                    VelocityDownMetresPerSecond = -(target.VelocityUpMetresPerSecond + target.CorrectionUpMetresPerSecond),
+                    ObservedAt = DateTimeOffset.UtcNow,
+                    IsStale = false
+                }
+            });
+        });
         var reviewed = new ReviewedOperationWorkflow();
         await using var workflow = new FormationLockWorkflow(teams, units, ghosts, reviewed, [new GhostFormationLockExecutor()]);
         await workflow.StartAsync(CancellationToken.None);
@@ -876,23 +893,31 @@ public sealed class FormationLockWorkflowTests
 
     private sealed class MutableUnits(params UnitObservationSnapshot[] units) : IUnitObservationWorkflow
     {
+        private readonly object _gate = new();
         private readonly List<UnitObservationSnapshot> _units = [.. units];
         public event EventHandler? Changed;
-        public IReadOnlyList<UnitObservationSnapshot> Units => _units;
+        public IReadOnlyList<UnitObservationSnapshot> Units
+        {
+            get { lock (_gate) return _units.ToArray(); }
+        }
         public bool TryGet(string unitId, out UnitObservationSnapshot? unit)
         {
-            unit = _units.FirstOrDefault(item => item.Id == unitId);
+            lock (_gate) unit = _units.FirstOrDefault(item => item.Id == unitId);
             return unit is not null;
         }
         public void Update(UnitObservationSnapshot unit)
         {
-            var index = _units.FindIndex(item => item.Id == unit.Id);
-            _units[index] = unit;
+            lock (_gate)
+            {
+                var index = _units.FindIndex(item => item.Id == unit.Id);
+                if (index < 0) return;
+                _units[index] = unit;
+            }
             Changed?.Invoke(this, EventArgs.Empty);
         }
     }
 
-    private sealed class RecordingGhostService : IGhostUnitService
+    private sealed class RecordingGhostService(Action<string, GhostFormationTarget>? onTarget = null) : IGhostUnitService
     {
         private readonly object _targetGate = new();
         private readonly List<(string VehicleId, GhostFormationTarget Target)> _targets = [];
@@ -923,6 +948,7 @@ public sealed class FormationLockWorkflowTests
                 _targets.Add((vehicleId, target));
             }
             TargetHistory.Enqueue((vehicleId, target));
+            onTarget?.Invoke(vehicleId, target);
             return Task.CompletedTask;
         }
         public Task ClearFormationTargetAsync(string vehicleId, string lockId, bool hold, CancellationToken cancellationToken = default)
