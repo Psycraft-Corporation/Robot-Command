@@ -25,20 +25,17 @@ public sealed class GhostUnitService : IGhostUnitService, IHostedService
     // projections, so publishing every physics tick does not scale with a fleet.
     private static readonly TimeSpan TelemetryPublishInterval = TimeSpan.FromMilliseconds(50);
     private const int MaxMissionCaptureEvents = 1000;
-    // Formation targets move continuously. Keep the positional correction
-    // below normal navigation speed, then damp velocity error relative to the
-    // transform feed-forward. This reaches a final hold point promptly
-    // without chasing through the target after rotation or scaling completes.
     private const double FormationHorizontalPositionGain = 2.2d;
     private const double FormationVerticalPositionGain = 1d;
     private const double FormationHorizontalCorrectionLimit = 3d;
     private const double FormationVerticalCorrectionLimit = 1d;
-    // Authored entry is a stationary-target approach, so it has no Team
-    // translation feed-forward. Give it a faster, still profile-bounded
-    // approach than the conservative steady-state correction cap.
     private const double FormationEntryHorizontalCorrectionLimit = 5d;
     private const double FormationEntryVerticalCorrectionLimit = 1.5d;
     private const double FormationVelocityDamping = 1.2d;
+    // Formation targets move continuously. Keep the positional correction
+    // below normal navigation speed, then damp velocity error relative to the
+    // transform feed-forward. This reaches a final hold point promptly
+    // without chasing through the target after rotation or scaling completes.
     private const double FormationFinalHoldHorizontalBraking = 20d;
     private const double FormationFinalHoldVerticalBraking = 8d;
 
@@ -113,6 +110,14 @@ public sealed class GhostUnitService : IGhostUnitService, IHostedService
                 return _ghosts.Keys.ToArray();
             }
         }
+    }
+
+    public double? GetMaximumHorizontalSpeedMetresPerSecond(string vehicleId)
+    {
+        lock (_gate)
+            return _ghosts.TryGetValue(vehicleId, out var ghost)
+                ? ghost.Profile.Simulation.MaximumHorizontalSpeedMetresPerSecond
+                : null;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -1125,17 +1130,19 @@ public sealed class GhostUnitService : IGhostUnitService, IHostedService
         // (tangential during rotation and radial/up during scaling). Keep a
         // bounded positional correction so a Ghost tracks the shape without
         // cutting across a commanded circular arc.
-        var correctionLimit = target.IsEntryTransition
-            ? FormationEntryHorizontalCorrectionLimit
-            : FormationHorizontalCorrectionLimit;
-        var correctionSpeed = Math.Min(correctionLimit,
-            horizontalDistance * FormationHorizontalPositionGain);
-        var correctionNorth = horizontalDistance <= 0.05 ? 0 : north / horizontalDistance * correctionSpeed;
-        var correctionEast = horizontalDistance <= 0.05 ? 0 : east / horizontalDistance * correctionSpeed;
-        var desiredNorth = target.VelocityNorthMetresPerSecond + correctionNorth -
-            FormationVelocityDamping * (ghost.NorthVelocity - target.VelocityNorthMetresPerSecond);
-        var desiredEast = target.VelocityEastMetresPerSecond + correctionEast -
-            FormationVelocityDamping * (ghost.EastVelocity - target.VelocityEastMetresPerSecond);
+        var targetHasCorrection = Math.Abs(target.CorrectionNorthMetresPerSecond) > 0.0001d ||
+                                  Math.Abs(target.CorrectionEastMetresPerSecond) > 0.0001d ||
+                                  Math.Abs(target.CorrectionUpMetresPerSecond) > 0.0001d;
+        var correctionLimit = target.IsEntryTransition ? FormationEntryHorizontalCorrectionLimit : FormationHorizontalCorrectionLimit;
+        var correctionSpeed = Math.Min(correctionLimit, horizontalDistance * FormationHorizontalPositionGain);
+        var positionCorrectionNorth = horizontalDistance <= 0.05 ? 0 : north / horizontalDistance * correctionSpeed;
+        var positionCorrectionEast = horizontalDistance <= 0.05 ? 0 : east / horizontalDistance * correctionSpeed;
+        var desiredNorth = target.VelocityNorthMetresPerSecond +
+            (targetHasCorrection ? target.CorrectionNorthMetresPerSecond : positionCorrectionNorth) -
+            (targetHasCorrection ? 0d : FormationVelocityDamping * (ghost.NorthVelocity - target.VelocityNorthMetresPerSecond));
+        var desiredEast = target.VelocityEastMetresPerSecond +
+            (targetHasCorrection ? target.CorrectionEastMetresPerSecond : positionCorrectionEast) -
+            (targetHasCorrection ? 0d : FormationVelocityDamping * (ghost.EastVelocity - target.VelocityEastMetresPerSecond));
         var desiredMagnitude = Math.Sqrt(desiredNorth * desiredNorth + desiredEast * desiredEast);
         var maximumHorizontalSpeed = ghost.Profile.Simulation.MaximumHorizontalSpeedMetresPerSecond;
         var maximumVerticalSpeed = Math.Min(ghost.Profile.Simulation.MaximumClimbRateMetresPerSecond, ghost.Profile.Simulation.MaximumDescentRateMetresPerSecond);
@@ -1145,13 +1152,12 @@ public sealed class GhostUnitService : IGhostUnitService, IHostedService
             desiredEast = desiredEast / desiredMagnitude * maximumHorizontalSpeed;
         }
         var altitudeError = target.AltitudeAglMetres - ghost.AltitudeAgl;
-        var verticalCorrectionLimit = target.IsEntryTransition
-            ? FormationEntryVerticalCorrectionLimit
-            : FormationVerticalCorrectionLimit;
-        var verticalCorrection = Math.Clamp(altitudeError * FormationVerticalPositionGain,
-            -verticalCorrectionLimit, verticalCorrectionLimit);
-        var desiredVertical = Math.Clamp(target.VelocityUpMetresPerSecond + verticalCorrection -
-            FormationVelocityDamping * (ghost.VerticalVelocity - target.VelocityUpMetresPerSecond), -maximumVerticalSpeed, maximumVerticalSpeed);
+        var verticalCorrectionLimit = target.IsEntryTransition ? FormationEntryVerticalCorrectionLimit : FormationVerticalCorrectionLimit;
+        var verticalCorrection = Math.Clamp(altitudeError * FormationVerticalPositionGain, -verticalCorrectionLimit, verticalCorrectionLimit);
+        var desiredVertical = Math.Clamp(target.VelocityUpMetresPerSecond +
+            (targetHasCorrection ? target.CorrectionUpMetresPerSecond : verticalCorrection) -
+            (targetHasCorrection ? 0d : FormationVelocityDamping * (ghost.VerticalVelocity - target.VelocityUpMetresPerSecond)),
+            -maximumVerticalSpeed, maximumVerticalSpeed);
 
         // Use the same bounded acceleration model as physical manual input.
         // Formation translation changes positions, not member yaw/orientation.

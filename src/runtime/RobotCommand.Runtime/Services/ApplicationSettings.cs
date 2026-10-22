@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using RobotCommand.Core;
 using RobotCommand.Models;
 
 namespace RobotCommand.Services;
@@ -66,6 +67,8 @@ public interface IApplicationSettingsService
     Task SetLanguageAsync(string language, CancellationToken cancellationToken = default);
 
     Task SetUnitsAsync(AppUnitSettings units, CancellationToken cancellationToken = default);
+
+    Task SetFormationGovernorAsync(FormationGovernorSettings settings, CancellationToken cancellationToken = default);
 
     Task SetOperateInspectorWidthAsync(double width, CancellationToken cancellationToken = default);
 }
@@ -153,6 +156,25 @@ public sealed class ApplicationSettingsService(
             }
 
             next = _current with { Units = units };
+            _current = next;
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+        await persistence.SaveAsync(next, cancellationToken);
+    }
+
+    public async Task SetFormationGovernorAsync(
+        FormationGovernorSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        var normalized = FormationGovernorSettings.Normalize(settings);
+        AppUiSettings next;
+        lock (_gate)
+        {
+            if (_current.FormationGovernor == normalized)
+                return;
+
+            next = _current with { FormationGovernor = normalized };
             _current = next;
         }
 

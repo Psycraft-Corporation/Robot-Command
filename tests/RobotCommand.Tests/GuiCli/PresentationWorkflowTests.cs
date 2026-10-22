@@ -78,6 +78,12 @@ public sealed class PresentationWorkflowTests
             Changed?.Invoke(this, EventArgs.Empty);
             return Task.CompletedTask;
         }
+        public Task SetFormationGovernorAsync(FormationGovernorSettings settings, CancellationToken cancellationToken = default)
+        {
+            Current = Current with { FormationGovernor = FormationGovernorSettings.Normalize(settings) };
+            Changed?.Invoke(this, EventArgs.Empty);
+            return Task.CompletedTask;
+        }
         public Task SetOperateInspectorWidthAsync(double width, CancellationToken cancellationToken = default)
         {
             Current = Current with { OperateInspectorWidth = width };

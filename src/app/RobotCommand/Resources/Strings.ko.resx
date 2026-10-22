@@ -673,4 +673,10 @@
   <data name="EmergencyRejected" xml:space="preserve"><value>거부됨</value></data>
   <data name="EmergencySending" xml:space="preserve"><value>{0} 전송 중...</value></data>
   <data name="EmergencySendingSummary" xml:space="preserve"><value>{1}대에 {0} 전송 중...</value></data>
+  <data name="SettingsFormationGovernor" xml:space="preserve"><value>대형 속도 조절기</value></data>
+  <data name="SettingsFormationGovernorDescription" xml:space="preserve"><value>속도가 다른 팀의 적응형 속도 조절입니다. 변경 사항은 다음 기동부터 적용됩니다.</value></data>
+  <data name="SettingsFormationGovernorMaximumSpeed" xml:space="preserve"><value>팀 최대 속도 (m/s)</value></data>
+  <data name="SettingsFormationGovernorCorrectionSpeed" xml:space="preserve"><value>기체 보정 속도 최대값 (m/s)</value></data>
+  <data name="SettingsFormationGovernorSlowdownError" xml:space="preserve"><value>추적 오차 감속 시작 (m)</value></data>
+  <data name="SettingsFormationGovernorPauseError" xml:space="preserve"><value>추적 오차 일시 정지 (m)</value></data>
 </root>

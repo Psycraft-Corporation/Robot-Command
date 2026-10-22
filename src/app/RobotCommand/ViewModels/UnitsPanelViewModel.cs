@@ -210,6 +210,12 @@ public sealed class UnitsPanelViewModel : ObservableObject
     public string TeamFormationTransform => IsTeamFormationLocked
         ? $"{Formation.CurrentRotationDegrees:F0}° · {Formation.CurrentScalePercent:F0}%"
         : string.Empty;
+    public string TeamFormationGovernorStatus => IsTeamFormationLocked
+        ? $"{Formation.GovernorState} · {Formation.CurrentSpeedMetresPerSecond:F1}/{Formation.MaximumSpeedMetresPerSecond:F1} m/s"
+        : string.Empty;
+    public string TeamFormationTrackingStatus => IsTeamFormationLocked
+        ? string.Join(" · ", Formation.Members.Select(member => $"{member.Name}: {member.TrackingErrorMetres?.ToString("F1", CultureInfo.InvariantCulture) ?? "—"} m / {member.CorrectionSpeedMetresPerSecond?.ToString("F1", CultureInfo.InvariantCulture) ?? "—"} m/s"))
+        : string.Empty;
     public FormationAssignmentSnapshot AuthoredFormationAssignment
     {
         get
@@ -1466,6 +1472,8 @@ public sealed class UnitsPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(TeamFormationStatus));
         OnPropertyChanged(nameof(TeamFormationPosition));
         OnPropertyChanged(nameof(TeamFormationTransform));
+        OnPropertyChanged(nameof(TeamFormationGovernorStatus));
+        OnPropertyChanged(nameof(TeamFormationTrackingStatus));
         OnPropertyChanged(nameof(PendingFormationOperation));
         OnPropertyChanged(nameof(TeamStatus));
         OnPropertyChanged(nameof(HasTeamStatus));

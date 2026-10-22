@@ -679,4 +679,10 @@
   <data name="EmergencyRejected" xml:space="preserve"><value>Відхилено</value></data>
   <data name="EmergencySending" xml:space="preserve"><value>Надсилання {0}...</value></data>
   <data name="EmergencySendingSummary" xml:space="preserve"><value>Надсилання {0} {1} апаратам...</value></data>
+  <data name="SettingsFormationGovernor" xml:space="preserve"><value>Регулятор строю</value></data>
+  <data name="SettingsFormationGovernorDescription" xml:space="preserve"><value>Адаптивне керування темпом для команд із різною швидкістю апаратів. Зміни застосовуються з наступного маневру.</value></data>
+  <data name="SettingsFormationGovernorMaximumSpeed" xml:space="preserve"><value>Максимальна швидкість команди (м/с)</value></data>
+  <data name="SettingsFormationGovernorCorrectionSpeed" xml:space="preserve"><value>Максимальна корекція апарата (м/с)</value></data>
+  <data name="SettingsFormationGovernorSlowdownError" xml:space="preserve"><value>Початок уповільнення за похибки (м)</value></data>
+  <data name="SettingsFormationGovernorPauseError" xml:space="preserve"><value>Пауза за похибки відстеження (м)</value></data>
 </root>

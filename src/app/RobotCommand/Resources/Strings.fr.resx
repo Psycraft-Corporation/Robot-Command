@@ -672,4 +672,10 @@
   <data name="EmergencyRejected" xml:space="preserve"><value>Refusé</value></data>
   <data name="EmergencySending" xml:space="preserve"><value>Envoi de {0}...</value></data>
   <data name="EmergencySendingSummary" xml:space="preserve"><value>Envoi de {0} à {1} appareil(s)...</value></data>
+  <data name="SettingsFormationGovernor" xml:space="preserve"><value>Régulateur de formation</value></data>
+  <data name="SettingsFormationGovernorDescription" xml:space="preserve"><value>Cadencement adaptatif pour les équipes de véhicules aux vitesses différentes. Les changements s’appliquent à la prochaine manœuvre.</value></data>
+  <data name="SettingsFormationGovernorMaximumSpeed" xml:space="preserve"><value>Vitesse maximale de l’équipe (m/s)</value></data>
+  <data name="SettingsFormationGovernorCorrectionSpeed" xml:space="preserve"><value>Correction maximale par appareil (m/s)</value></data>
+  <data name="SettingsFormationGovernorSlowdownError" xml:space="preserve"><value>Début du ralentissement à l’erreur (m)</value></data>
+  <data name="SettingsFormationGovernorPauseError" xml:space="preserve"><value>Pause à l’erreur de suivi (m)</value></data>
 </root>

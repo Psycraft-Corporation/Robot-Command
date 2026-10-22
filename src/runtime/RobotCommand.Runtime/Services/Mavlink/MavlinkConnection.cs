@@ -17,7 +17,12 @@ public sealed record Px4FormationSetpoint(
     float DownMetres,
     float VelocityNorthMetresPerSecond,
     float VelocityEastMetresPerSecond,
-    float VelocityDownMetresPerSecond);
+    float VelocityDownMetresPerSecond)
+{
+    public float CorrectionNorthMetresPerSecond { get; init; }
+    public float CorrectionEastMetresPerSecond { get; init; }
+    public float CorrectionDownMetresPerSecond { get; init; }
+}
 
 /// <summary>Global relative-altitude target for ArduPilot Guided formation control.</summary>
 public sealed record ArduPilotFormationSetpoint(
@@ -26,7 +31,12 @@ public sealed record ArduPilotFormationSetpoint(
     double AltitudeRelativeMetres,
     float VelocityNorthMetresPerSecond,
     float VelocityEastMetresPerSecond,
-    float VelocityDownMetresPerSecond);
+    float VelocityDownMetresPerSecond)
+{
+    public float CorrectionNorthMetresPerSecond { get; init; }
+    public float CorrectionEastMetresPerSecond { get; init; }
+    public float CorrectionDownMetresPerSecond { get; init; }
+}
 
 public sealed record Px4FormationControlResult(
     bool Accepted,
@@ -2258,9 +2268,9 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                     checked((int)Math.Round(target.LatitudeDegrees * 10_000_000d)),
                     checked((int)Math.Round(target.LongitudeDegrees * 10_000_000d)),
                     (float)target.AltitudeRelativeMetres,
-                    target.VelocityNorthMetresPerSecond * FormationVelocityFeedForwardGain,
-                    target.VelocityEastMetresPerSecond * FormationVelocityFeedForwardGain,
-                    target.VelocityDownMetresPerSecond * FormationVelocityFeedForwardGain),
+                    target.VelocityNorthMetresPerSecond * FormationVelocityFeedForwardGain + target.CorrectionNorthMetresPerSecond,
+                    target.VelocityEastMetresPerSecond * FormationVelocityFeedForwardGain + target.CorrectionEastMetresPerSecond,
+                    target.VelocityDownMetresPerSecond * FormationVelocityFeedForwardGain + target.CorrectionDownMetresPerSecond),
                     route,
                     session.Cancellation.Token);
                 session.LastSetpointAt = DateTimeOffset.UtcNow;
@@ -2326,9 +2336,9 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                     options.SourceSystemId, options.SourceComponentId, systemId, componentId,
                     unchecked((uint)Environment.TickCount64), 1, typeMask,
                     target.NorthMetres, target.EastMetres, target.DownMetres,
-                    target.VelocityNorthMetresPerSecond * FormationVelocityFeedForwardGain,
-                    target.VelocityEastMetresPerSecond * FormationVelocityFeedForwardGain,
-                    target.VelocityDownMetresPerSecond * FormationVelocityFeedForwardGain), route, session.Cancellation.Token);
+                    target.VelocityNorthMetresPerSecond * FormationVelocityFeedForwardGain + target.CorrectionNorthMetresPerSecond,
+                    target.VelocityEastMetresPerSecond * FormationVelocityFeedForwardGain + target.CorrectionEastMetresPerSecond,
+                    target.VelocityDownMetresPerSecond * FormationVelocityFeedForwardGain + target.CorrectionDownMetresPerSecond), route, session.Cancellation.Token);
                 session.LastSetpointAt = DateTimeOffset.UtcNow;
             }
         }

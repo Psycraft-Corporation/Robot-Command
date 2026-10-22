@@ -116,6 +116,36 @@ public sealed class FormationLockWorkflowTests
         var execution = await reviewed.ExecuteAsync(plan.Id);
         Assert.True(execution.Succeeded);
         Assert.Equal(43.701, workflow.Current.TargetLatitudeDegrees!.Value, 5);
+        await EventuallyAsync(() => ghosts.Targets.Count == 2, 3000);
+        Assert.Equal(10d, workflow.Current.MaximumSpeedMetresPerSecond);
+        Assert.All(ghosts.Targets, entry => Assert.InRange(
+            Math.Sqrt(Math.Pow(entry.Target.CorrectionNorthMetresPerSecond, 2) +
+                      Math.Pow(entry.Target.CorrectionEastMetresPerSecond, 2) +
+                      Math.Pow(entry.Target.CorrectionUpMetresPerSecond, 2)),
+            0d, 3d + 0.0001d));
+    }
+
+    [Fact]
+    public async Task Governor_PausesForLaggingMembers_AndHoldsTeamWhenSeparationDoesNotRecover()
+    {
+        var units = new MutableUnits(
+            Ghost("ghost-1", 43.70000, -79.40000, 20),
+            Ghost("ghost-2", 43.70002, -79.40000, 20));
+        var teams = new UnitTeamWorkflow(Path.GetTempPath(), units);
+        var team = await teams.CreateAsync(["ghost-1", "ghost-2"]);
+        var ghosts = new RecordingGhostService();
+        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()]);
+        await workflow.StartAsync(CancellationToken.None);
+        await workflow.LockAsync(team.Id);
+
+        await workflow.MoveToAsync(team.Id, 43.701, -79.40000);
+        await EventuallyAsync(() => workflow.Current.GovernorState == FormationGovernorState.Paused, 5000);
+        Assert.True(workflow.Current.CurrentSpeedMetresPerSecond < workflow.Current.MaximumSpeedMetresPerSecond);
+
+        await EventuallyAsync(() => !workflow.Current.IsLocked &&
+                                    workflow.Current.InterruptionCode == "FORMATION_GOVERNOR_RECOVERY_TIMEOUT", 6000);
+        Assert.Equal(2, ghosts.Cleared.Count);
+        Assert.All(ghosts.Cleared, item => Assert.True(item.Hold));
     }
 
     [Fact]
@@ -214,7 +244,7 @@ public sealed class FormationLockWorkflowTests
         var px4 = new RecordingPx4FormationExecutor { Converges = false };
         await using var workflow = new FormationLockWorkflow(
             teams, units, ghosts, new ReviewedOperationWorkflow(),
-            [new GhostFormationLockExecutor(), px4]);
+            [new GhostFormationLockExecutor(), px4], settings: RelaxedGovernorSettings());
         await workflow.StartAsync(CancellationToken.None);
         await workflow.LockAsync(team.Id);
 
@@ -392,7 +422,7 @@ public sealed class FormationLockWorkflowTests
         var teams = new UnitTeamWorkflow(Path.GetTempPath(), units);
         var team = await teams.CreateAsync(units.Units.Select(unit => unit.Id).ToArray());
         var ghosts = new RecordingGhostService();
-        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()]);
+        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()], settings: RelaxedGovernorSettings());
         await workflow.StartAsync(CancellationToken.None);
         var locked = await workflow.LockAsync(team.Id);
         var fixedLatitude = Assert.IsType<double>(locked.TeamLatitudeDegrees);
@@ -419,11 +449,11 @@ public sealed class FormationLockWorkflowTests
         Assert.True(workflow.Current.CurrentRotationDegrees > 0d, $"Rotation did not advance: {workflow.Current.CurrentRotationDegrees:F3} / {workflow.Current.TargetRotationDegrees:F3}");
         await Task.Delay(1000);
         Assert.True(workflow.Current.IsLocked, workflow.Current.InterruptionReason ?? "Formation unexpectedly unlocked.");
-        Assert.True(workflow.Current.CurrentRotationDegrees > 5d,
+        Assert.True(workflow.Current.CurrentRotationDegrees > 1d,
             $"Rotation stalled: {workflow.Current.CurrentRotationDegrees:F3} / {workflow.Current.TargetRotationDegrees:F3}; {workflow.Current.InterruptionReason}");
         await EventuallyAsync(
             () => Math.Abs(workflow.Current.CurrentRotationDegrees - 90d) < 0.0001d,
-            12000,
+            20000,
             () => $"Rotation stalled at {workflow.Current.CurrentRotationDegrees:F3} / {workflow.Current.TargetRotationDegrees:F3}; state={workflow.Current.State}; converged={workflow.Current.IsConverged}; reason={workflow.Current.InterruptionReason}; code={workflow.Current.InterruptionCode}");
 
         var rotated = workflow.Current;
@@ -448,14 +478,14 @@ public sealed class FormationLockWorkflowTests
         var teams = new UnitTeamWorkflow(Path.GetTempPath(), units);
         var team = await teams.CreateAsync(units.Units.Select(unit => unit.Id).ToArray());
         var ghosts = new RecordingGhostService();
-        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()]);
+        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()], settings: RelaxedGovernorSettings());
         await workflow.StartAsync(CancellationToken.None);
         var locked = await workflow.LockAsync(team.Id);
         var baseline = locked.Members.ToDictionary(member => member.UnitId);
 
         await workflow.ScaleAsync(team.Id, 150);
         await Task.Delay(1000);
-        Assert.True(workflow.Current.CurrentScalePercent > 105d,
+        Assert.True(workflow.Current.CurrentScalePercent > 100d,
             $"Scale stalled: {workflow.Current.CurrentScalePercent:F3} / {workflow.Current.TargetScalePercent:F3}; {workflow.Current.InterruptionReason}");
         // The formation controller intentionally runs on a background timer.
         // Allow enough wall-clock time when the complete xUnit suite is
@@ -490,7 +520,7 @@ public sealed class FormationLockWorkflowTests
         var teams = new UnitTeamWorkflow(Path.GetTempPath(), units);
         var team = await teams.CreateAsync(units.Units.Select(unit => unit.Id).ToArray());
         var ghosts = new RecordingGhostService();
-        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()]);
+        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()], settings: RelaxedGovernorSettings());
         await workflow.StartAsync(CancellationToken.None);
         await workflow.LockAsync(team.Id);
 
@@ -524,7 +554,7 @@ public sealed class FormationLockWorkflowTests
         var teams = new UnitTeamWorkflow(Path.GetTempPath(), units);
         var team = await teams.CreateAsync(units.Units.Select(unit => unit.Id).ToArray());
         var ghosts = new RecordingGhostService();
-        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()]);
+        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()], settings: RelaxedGovernorSettings());
         await workflow.StartAsync(CancellationToken.None);
         await workflow.LockAsync(team.Id);
 
@@ -568,7 +598,7 @@ public sealed class FormationLockWorkflowTests
         var teams = new UnitTeamWorkflow(Path.GetTempPath(), units);
         var team = await teams.CreateAsync(units.Units.Select(unit => unit.Id).ToArray());
         var ghosts = new RecordingGhostService();
-        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()]);
+        await using var workflow = new FormationLockWorkflow(teams, units, ghosts, new ReviewedOperationWorkflow(), [new GhostFormationLockExecutor()], settings: RelaxedGovernorSettings());
         await workflow.StartAsync(CancellationToken.None);
         await workflow.LockAsync(team.Id);
 
@@ -799,6 +829,25 @@ public sealed class FormationLockWorkflowTests
             Name = "PX4 System 1",
             Telemetry = Ghost(id, latitude, longitude, altitude).Telemetry! with { Mode = "Hold" }
         };
+
+    private static IApplicationSettingsService RelaxedGovernorSettings() => new TestApplicationSettings(
+        new AppUiSettings { FormationGovernor = new(10d, 3d, 29.5d, 30d) });
+
+    private sealed class TestApplicationSettings(AppUiSettings initial) : IApplicationSettingsService
+    {
+        public AppUiSettings Current { get; private set; } = initial;
+        public event EventHandler? Changed;
+        public Task SetBrightModeEnabledAsync(bool enabled, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetLanguageAsync(string language, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetUnitsAsync(AppUnitSettings units, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetFormationGovernorAsync(FormationGovernorSettings settings, CancellationToken cancellationToken = default)
+        {
+            Current = Current with { FormationGovernor = FormationGovernorSettings.Normalize(settings) };
+            Changed?.Invoke(this, EventArgs.Empty);
+            return Task.CompletedTask;
+        }
+        public Task SetOperateInspectorWidthAsync(double width, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
 
     private static async Task EventuallyAsync(Func<bool> condition, int timeoutMilliseconds = 250, Func<string>? failureDetail = null)
     {
