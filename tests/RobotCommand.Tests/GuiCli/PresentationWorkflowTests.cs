@@ -84,6 +84,14 @@ public sealed class PresentationWorkflowTests
             Changed?.Invoke(this, EventArgs.Empty);
             return Task.CompletedTask;
         }
+        public Task SetBatteryConfigurationAsync(string unitId, UnitBatteryConfiguration? configuration, CancellationToken cancellationToken = default)
+        {
+            var values = new Dictionary<string, UnitBatteryConfiguration>(Current.BatteryConfigurations, StringComparer.Ordinal);
+            if (configuration is null) values.Remove(unitId); else values[unitId] = configuration;
+            Current = Current with { BatteryConfigurations = values };
+            Changed?.Invoke(this, EventArgs.Empty);
+            return Task.CompletedTask;
+        }
         public Task SetOperateInspectorWidthAsync(double width, CancellationToken cancellationToken = default)
         {
             Current = Current with { OperateInspectorWidth = width };

@@ -115,6 +115,25 @@
                 <TextBlock Text="{Binding SelectedBattery}" ToolTip.Tip="{Binding SelectedBatteryTooltip}" />
               </StackPanel>
             </Grid>
+            <TextBlock Classes="muted" Text="{Binding SelectedBatteryDetails}" TextWrapping="Wrap" />
+            <Border Classes="panel">
+              <StackPanel Spacing="7">
+                <TextBlock Classes="sectionTitle" Text="{loc:Loc Key=BatteryConfigurationTitle}" />
+                <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*" ColumnSpacing="6">
+                  <TextBlock Text="{loc:Loc Key=BatteryCellCount}" VerticalAlignment="Center" />
+                  <NumericUpDown Grid.Column="1" Minimum="1" Maximum="16" Increment="1" Value="{Binding BatteryCellCount}" />
+                  <TextBlock Grid.Column="2" Text="{loc:Loc Key=BatteryLowVoltagePerCell}" VerticalAlignment="Center" />
+                  <NumericUpDown Grid.Column="3" Minimum="2" Maximum="5" Increment="0.05" FormatString="0.00" Value="{Binding BatteryLowVoltagePerCell}" />
+                  <TextBlock Grid.Column="4" Text="{loc:Loc Key=BatteryCriticalVoltagePerCell}" VerticalAlignment="Center" />
+                  <NumericUpDown Grid.Column="5" Minimum="1" Maximum="5" Increment="0.05" FormatString="0.00" Value="{Binding BatteryCriticalVoltagePerCell}" />
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Button Classes="primary" Content="{loc:Loc Key=BatteryConfigurationSave}" Command="{Binding SaveBatteryConfigurationCommand}" />
+                  <Button Content="{loc:Loc Key=BatteryConfigurationClear}" IsVisible="{Binding HasBatteryConfiguration}" Command="{Binding ClearBatteryConfigurationCommand}" />
+                  <TextBlock Classes="muted" VerticalAlignment="Center" Text="{Binding BatteryConfigurationMessage}" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
             <Border Classes="panel" IsVisible="{Binding HasSelectedGimbalTelemetry}">
               <StackPanel Spacing="4">
                 <TextBlock Classes="sectionTitle" Text="Gimbal / camera telemetry" />

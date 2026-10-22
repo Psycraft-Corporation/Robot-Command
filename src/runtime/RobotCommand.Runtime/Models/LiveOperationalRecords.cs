@@ -1,3 +1,5 @@
+using RobotCommand.Core;
+
 namespace RobotCommand.Models;
 
 public enum LiveStreamKind
@@ -66,7 +68,8 @@ public sealed record VehicleTelemetryRecord(
     double? BatteryRemainingPercent = null,
     double? BatteryVoltageVolts = null,
     DateTimeOffset? BatteryObservedAt = null,
-    bool? GimbalYawInEarthFrame = null);
+    bool? GimbalYawInEarthFrame = null,
+    IReadOnlyList<BatteryTelemetrySnapshot>? Batteries = null);
 
 public sealed record LinkRecord(
     string Id,

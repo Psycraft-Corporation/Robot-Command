@@ -49,6 +49,103 @@ public sealed class MavlinkConnectionTests
     }
 
     [Fact]
+    public async Task BatteryStatus_PreservesBatteryIdsAndUsesFreshSysStatusOnlyAsScalarFallback()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport);
+        transport.OnOpen = () => transport.Emit(Heartbeat(1) with { ReceivedAt = now });
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+        transport.Emit(new MavlinkPacket(2, 1, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.BatteryStatus,
+            new Dictionary<string, object>
+            {
+                ["id"] = (byte)1,
+                ["voltages"] = new ushort[] { 3800, 3790, ushort.MaxValue },
+                ["voltages_ext"] = new ushort[] { 0 },
+                ["current_battery"] = (short)125,
+                ["battery_remaining"] = (sbyte)100,
+                ["current_consumed"] = -1,
+                ["charge_state"] = (byte)1,
+                ["fault_bitmask"] = 0u
+            }, now));
+        transport.Emit(new MavlinkPacket(2, 2, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.BatteryStatus,
+            new Dictionary<string, object>
+            {
+                ["id"] = (byte)2,
+                ["voltages"] = new ushort[] { 16000, ushort.MaxValue },
+                ["battery_remaining"] = (sbyte)-1,
+                ["current_battery"] = (short)-1
+            }, now.AddMilliseconds(10)));
+        transport.Emit(new MavlinkPacket(2, 3, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.SystemStatus,
+            new Dictionary<string, object>
+            {
+                ["voltage_battery"] = (ushort)15000,
+                ["current_battery"] = (short)-1,
+                ["battery_remaining"] = (sbyte)75,
+                ["onboard_control_sensors_present"] = 0u,
+                ["onboard_control_sensors_enabled"] = 0u,
+                ["onboard_control_sensors_health"] = 0u,
+                ["drop_rate_comm"] = ushort.MaxValue,
+                ["errors_comm"] = ushort.MaxValue
+            }, now.AddMilliseconds(20)));
+
+        var telemetry = Assert.Single(connection.LiveSnapshot.Telemetry);
+
+        Assert.Equal(new byte[] { 1, 2 }, telemetry.Batteries!.Select(item => item.Id).ToArray());
+        Assert.Equal(7.59, telemetry.Batteries[0].PackVoltageVolts!.Value, 2);
+        Assert.Equal(16d, telemetry.Batteries[1].PackVoltageVolts!.Value);
+        Assert.Empty(telemetry.Batteries[1].CellVoltagesVolts);
+        Assert.Null(telemetry.Batteries[1].RemainingPercent);
+        Assert.Null(telemetry.Batteries[1].CurrentAmps);
+        Assert.Equal(75, telemetry.BatteryRemainingPercent!.Value);
+        Assert.All(telemetry.Batteries, item => Assert.Equal("BATTERY_STATUS", item.Source));
+        var diagnostics = Assert.Single(connection.LiveSnapshot.VehicleDiagnostics);
+        Assert.All(diagnostics.Batteries, item => Assert.Equal(BatteryHealthState.Unverified, item.State));
+        Assert.Equal(VehicleDiagnosticCheckState.Unknown,
+            Assert.Single(diagnostics.Checks.Where(item => item.Code == "PX4_BATTERY")).State);
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task BatteryStatus_UsesNewerSysStatusWhenPerBatterySamplesAreStale()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport);
+        transport.OnOpen = () => transport.Emit(Heartbeat(1) with { ReceivedAt = now });
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+        transport.Emit(new MavlinkPacket(2, 1, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.BatteryStatus,
+            new Dictionary<string, object>
+            {
+                ["id"] = (byte)1,
+                ["voltages"] = new ushort[] { 12000, ushort.MaxValue },
+                ["battery_remaining"] = (sbyte)100
+            }, now.AddSeconds(-7)));
+        transport.Emit(new MavlinkPacket(2, 2, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.SystemStatus,
+            new Dictionary<string, object>
+            {
+                ["voltage_battery"] = (ushort)15000,
+                ["current_battery"] = (short)-1,
+                ["battery_remaining"] = (sbyte)75,
+                ["onboard_control_sensors_present"] = 0u,
+                ["onboard_control_sensors_enabled"] = 0u,
+                ["onboard_control_sensors_health"] = 0u,
+                ["drop_rate_comm"] = ushort.MaxValue,
+                ["errors_comm"] = ushort.MaxValue
+            }, now));
+
+        var telemetry = Assert.Single(connection.LiveSnapshot.Telemetry);
+
+        var fallback = Assert.Single(telemetry.Batteries!);
+        Assert.Equal("SYS_STATUS fallback", fallback.Source);
+        Assert.Null(fallback.CurrentAmps);
+        Assert.Equal(75, fallback.RemainingPercent);
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
     public async Task CameraComponentSequenceDoesNotBlockFlightControllerLinkHealth()
     {
         var transport = new FakeTransport();

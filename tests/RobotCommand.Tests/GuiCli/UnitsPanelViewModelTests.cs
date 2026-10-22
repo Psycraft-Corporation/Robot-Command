@@ -336,7 +336,9 @@ public sealed class UnitsPanelViewModelTests
             "connection-1:digital_dracula", vehicle.Id, "connection-1", "logos-sitl",
             AvailabilityState.Online, true, "Flying", "Multicopter", "Running", "Healthy", "Ready",
             43.3977443, -79.454594, 120, 50, 10, 20, -50, 0, 0, 0, 725.5, false,
-            "OK", "", DateTimeOffset.UtcNow);
+            "OK", "", DateTimeOffset.UtcNow,
+            Batteries: [new BatteryTelemetrySnapshot(
+                1, 100, 14.6, [3.2, 3.8, 3.8, 3.8], 4.5, 1200, null, null, DateTimeOffset.UtcNow)]);
 
         vehicles.Upsert(vehicle);
         runtimes.Upsert(runtime);
@@ -360,7 +362,8 @@ public sealed class UnitsPanelViewModelTests
             BatteryRemainingPercent: 100));
         viewModel.SelectedUnit = runtime;
 
-        Assert.Empty(viewModel.SelectedBattery);
+        Assert.Contains(LocalizationService.Current.Get("BatteryStateUnverified"), viewModel.SelectedBattery);
+        Assert.Contains("Battery 1:", viewModel.SelectedBatteryDetails);
         Assert.Equal("5.5°", viewModel.SelectedHeading);
     }
 

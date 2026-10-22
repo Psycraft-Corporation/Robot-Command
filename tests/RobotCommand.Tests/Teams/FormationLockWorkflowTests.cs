@@ -846,6 +846,8 @@ public sealed class FormationLockWorkflowTests
             Changed?.Invoke(this, EventArgs.Empty);
             return Task.CompletedTask;
         }
+        public Task SetBatteryConfigurationAsync(string unitId, UnitBatteryConfiguration? configuration, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
         public Task SetOperateInspectorWidthAsync(double width, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 

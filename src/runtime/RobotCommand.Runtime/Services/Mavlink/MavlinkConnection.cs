@@ -117,6 +117,7 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
     private readonly MavlinkConnectionRegistry _registry;
     private readonly ILogger<MavlinkConnection> _logger;
     private readonly IEntityStore<string, MavlinkCameraDefinitionRecord>? _cameraDefinitions;
+    private readonly Func<string, UnitBatteryConfiguration?>? _batteryConfigurationForUnit;
     private readonly IMavlinkCameraDefinitionLoader _cameraDefinitionLoader;
     private readonly MavlinkTransportRoute? _bootstrapRoute;
     private readonly TimeSpan _heartbeatTimeout;
@@ -217,10 +218,11 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         TimeSpan? heartbeatTimeout = null,
         MavlinkTransportRoute? bootstrapRoute = null,
         IEntityStore<string, MavlinkCameraDefinitionRecord>? cameraDefinitions = null,
-        IMavlinkCameraDefinitionLoader? cameraDefinitionLoader = null)
+        IMavlinkCameraDefinitionLoader? cameraDefinitionLoader = null,
+        Func<string, UnitBatteryConfiguration?>? batteryConfigurationForUnit = null)
         : this(definition, transport, codec, adapters,
             [new Px4VehicleDiagnosticsProvider(), new ArduPilotVehicleDiagnosticsProvider()], commands,
-            dispatcher, registry, logger, heartbeatTimeout, bootstrapRoute, cameraDefinitions, cameraDefinitionLoader)
+            dispatcher, registry, logger, heartbeatTimeout, bootstrapRoute, cameraDefinitions, cameraDefinitionLoader, batteryConfigurationForUnit)
     {
     }
 
@@ -237,7 +239,8 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         TimeSpan? heartbeatTimeout = null,
         MavlinkTransportRoute? bootstrapRoute = null,
         IEntityStore<string, MavlinkCameraDefinitionRecord>? cameraDefinitions = null,
-        IMavlinkCameraDefinitionLoader? cameraDefinitionLoader = null)
+        IMavlinkCameraDefinitionLoader? cameraDefinitionLoader = null,
+        Func<string, UnitBatteryConfiguration?>? batteryConfigurationForUnit = null)
     {
         Definition = definition;
         _transport = transport;
@@ -264,6 +267,7 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         _registry = registry;
         _logger = logger;
         _cameraDefinitions = cameraDefinitions;
+        _batteryConfigurationForUnit = batteryConfigurationForUnit;
         _cameraDefinitionLoader = cameraDefinitionLoader ?? new MavlinkCameraDefinitionLoader();
         _heartbeatTimeout = heartbeatTimeout ?? TimeSpan.FromSeconds(10);
         _bootstrapRoute = bootstrapRoute;
@@ -2964,6 +2968,17 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                         system.BatteryCurrentCentiamps = packet.Int16("current_battery", -1) is var current && current >= 0 ? current : null;
                         system.BatteryRemainingPercent = packet.Int8("battery_remaining", -1) is var remaining && remaining is >= 0 and <= 100 ? remaining : null;
                         system.BatteryObservedAt = packet.ReceivedAt;
+                        system.LegacyBattery = new BatteryTelemetrySnapshot(
+                            0,
+                            system.BatteryRemainingPercent,
+                            system.BatteryVoltageMillivolts is { } legacyVoltage ? legacyVoltage / 1000d : null,
+                            [],
+                            system.BatteryCurrentCentiamps is { } legacyCurrent ? legacyCurrent / 100d : null,
+                            null,
+                            null,
+                            null,
+                            packet.ReceivedAt,
+                            "SYS_STATUS fallback");
                         system.Health = "Diagnostics available";
                         break;
                     case MavlinkMessageIds.GpsRawInt:
@@ -2973,12 +2988,23 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
                         system.GpsVerticalAccuracyMetres = packet.UInt16("epv", ushort.MaxValue) is var epv && epv != ushort.MaxValue ? epv / 100d : null;
                         break;
                     case MavlinkMessageIds.BatteryStatus:
-                        system.BatteryStatusVoltageMillivolts = TryReadBatteryVoltage(packet, out var batteryVoltage)
-                            ? batteryVoltage
-                            : null;
-                        system.BatteryStatusCurrentCentiamps = packet.Int16("current_battery", -1) is var batteryCurrent && batteryCurrent >= 0 ? batteryCurrent : null;
-                        system.BatteryStatusRemainingPercent = packet.Int8("battery_remaining", -1) is var batteryRemaining && batteryRemaining is >= 0 and <= 100 ? batteryRemaining : null;
-                        system.BatteryFaults = packet.UInt32("fault_bitmask");
+                        var batteryId = packet.Byte("id");
+                        var reportedVoltages = ReadBatteryCellVoltages(packet);
+                        var totalVoltage = reportedVoltages.Count > 0 ? reportedVoltages.Sum() : (double?)null;
+                        // MAVLink uses voltages[0] as pack voltage when individual cell
+                        // voltages are unavailable; do not mistake it for a per-cell value.
+                        IReadOnlyList<double> cells = reportedVoltages.Count > 1 ? reportedVoltages : [];
+                        var statusCurrent = packet.Int16("current_battery", -1) is var batteryCurrent && batteryCurrent >= 0 ? batteryCurrent / 100d : (double?)null;
+                        var statusRemaining = packet.Int8("battery_remaining", -1) is var batteryRemaining && batteryRemaining is >= 0 and <= 100 ? (double?)batteryRemaining : null;
+                        var consumedMah = packet.Int32("current_consumed", -1) is var consumed && consumed >= 0 ? (double?)consumed : null;
+                        var chargeState = packet.Byte("charge_state", byte.MaxValue) is var charge && charge != byte.MaxValue ? charge : (byte?)null;
+                        var faults = packet.UInt32("fault_bitmask", uint.MaxValue) is var faultMask && faultMask != uint.MaxValue ? faultMask : (uint?)null;
+                        system.Batteries[batteryId] = new BatteryTelemetrySnapshot(
+                            batteryId, statusRemaining, totalVoltage, cells, statusCurrent, consumedMah, chargeState, faults, packet.ReceivedAt);
+                        system.BatteryStatusVoltageMillivolts = totalVoltage is { } volts ? (ushort?)Math.Clamp(Math.Round(volts * 1000), 1, ushort.MaxValue - 1) : null;
+                        system.BatteryStatusCurrentCentiamps = statusCurrent is { } amps ? (short?)Math.Clamp(Math.Round(amps * 100), 0, short.MaxValue) : null;
+                        system.BatteryStatusRemainingPercent = statusRemaining is { } percent ? (sbyte)percent : null;
+                        system.BatteryFaults = faults ?? 0;
                         system.BatteryStatusObservedAt = packet.ReceivedAt;
                         break;
                     case MavlinkMessageIds.EstimatorStatus:
@@ -3249,45 +3275,80 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         }
     }
 
-    private static bool TryReadBatteryVoltage(MavlinkPacket packet, out ushort voltageMillivolts)
+    private static IReadOnlyList<double> ReadBatteryCellVoltages(MavlinkPacket packet)
     {
-        voltageMillivolts = 0;
-        if (!packet.Fields.TryGetValue("voltages", out var value) || value is not Array values)
-            return false;
-
-        for (var index = 0; index < values.Length; index++)
+        var voltages = new List<double>();
+        if (packet.Fields.TryGetValue("voltages", out var value) && value is Array values)
         {
-            try
+            for (var index = 0; index < values.Length; index++)
             {
-                var voltage = Convert.ToUInt16(values.GetValue(index), CultureInfo.InvariantCulture);
-                if (voltage != ushort.MaxValue && voltage > 0)
+                try
                 {
-                    voltageMillivolts = voltage;
-                    return true;
+                    var voltage = Convert.ToUInt16(values.GetValue(index), CultureInfo.InvariantCulture);
+                    if (voltage == ushort.MaxValue) break;
+                    voltages.Add(voltage / 1000d);
                 }
-            }
-            catch (Exception) when (values is IConvertible or Array)
-            {
-                return false;
+                catch (Exception) when (values is IConvertible or Array) { break; }
             }
         }
+        if (packet.Fields.TryGetValue("voltages_ext", out var extendedValue) && extendedValue is Array extended)
+        {
+            foreach (var item in extended)
+            {
+                try
+                {
+                    var voltage = Convert.ToUInt16(item, CultureInfo.InvariantCulture);
+                    if (voltage == 0) break;
+                    if (voltage != ushort.MaxValue) voltages.Add(voltage / 1000d);
+                }
+                catch (Exception) when (extended is IConvertible or Array) { break; }
+            }
+        }
+        return voltages;
+    }
 
-        return false;
+    private static IReadOnlyList<BatteryTelemetrySnapshot> BatteriesFor(SystemState system, DateTimeOffset now)
+    {
+        var statusBatteries = system.Batteries.Values.OrderBy(item => item.Id).ToArray();
+        if (statusBatteries.Any(item => now - item.ObservedAt <= BatteryHealthAssessment.FreshnessLimit))
+            return statusBatteries;
+
+        var latestStatusAt = statusBatteries.Length > 0 ? statusBatteries.Max(item => item.ObservedAt) : DateTimeOffset.MinValue;
+        return system.LegacyBattery is { } legacy && legacy.ObservedAt > latestStatusAt ? [legacy] : statusBatteries;
+    }
+
+    private static BatteryTelemetrySnapshot? LatestBatteryForCompatibility(SystemState system, DateTimeOffset now)
+    {
+        var latestStatus = system.Batteries.Values.OrderByDescending(item => item.ObservedAt).FirstOrDefault();
+        var legacy = system.LegacyBattery;
+        var statusIsFresh = latestStatus is not null && now - latestStatus.ObservedAt <= BatteryHealthAssessment.FreshnessLimit;
+        var legacyIsFresh = legacy is not null && now - legacy.ObservedAt <= BatteryHealthAssessment.FreshnessLimit;
+
+        if (statusIsFresh && legacyIsFresh)
+            return legacy!.ObservedAt > latestStatus!.ObservedAt ? legacy : latestStatus;
+        if (statusIsFresh) return latestStatus;
+        if (legacyIsFresh) return legacy;
+        if (legacy is not null && (latestStatus is null || legacy.ObservedAt > latestStatus.ObservedAt)) return legacy;
+        return latestStatus ?? legacy;
     }
 
     private static ushort? BatteryVoltageMillivolts(SystemState system)
-        => system.BatteryStatusVoltageMillivolts ?? system.BatteryVoltageMillivolts;
+        => LatestBatteryForCompatibility(system, DateTimeOffset.UtcNow)?.PackVoltageVolts is { } volts
+            ? (ushort?)Math.Clamp(Math.Round(volts * 1000), 1, ushort.MaxValue - 1)
+            : null;
 
     private static short? BatteryCurrentCentiamps(SystemState system)
-        => system.BatteryStatusCurrentCentiamps ?? system.BatteryCurrentCentiamps;
+        => LatestBatteryForCompatibility(system, DateTimeOffset.UtcNow)?.CurrentAmps is { } amps
+            ? (short?)Math.Clamp(Math.Round(amps * 100), 0, short.MaxValue)
+            : null;
 
     private static sbyte? BatteryRemainingPercent(SystemState system)
-        => BatteryVoltageMillivolts(system) is > 0
-            ? system.BatteryStatusRemainingPercent ?? system.BatteryRemainingPercent
+        => LatestBatteryForCompatibility(system, DateTimeOffset.UtcNow)?.RemainingPercent is { } percent
+            ? (sbyte)Math.Clamp(Math.Round(percent), 0, 100)
             : null;
 
     private static DateTimeOffset? BatteryObservedAt(SystemState system)
-        => system.BatteryStatusObservedAt ?? system.BatteryObservedAt;
+        => LatestBatteryForCompatibility(system, DateTimeOffset.UtcNow)?.ObservedAt;
 
     private static (double Roll, double Pitch, double Yaw) QuaternionToEulerDegrees(
         double w,
@@ -4369,7 +4430,10 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             system.BatteryFaults, system.VibrationX, system.VibrationY, system.VibrationZ,
             system.Clipping0, system.Clipping1, system.Clipping2, packetLoss,
             SignalSnr(system), system.RecentDiagnosticMessages.ToArray(),
-            system.ActiveTextBlockers), DateTimeOffset.UtcNow);
+            system.ActiveTextBlockers,
+            BatteriesFor(system, DateTimeOffset.UtcNow)
+                .Select(item => BatteryHealthAssessment.Assess(item, _batteryConfigurationForUnit?.Invoke(VehicleId(system.SystemId)), DateTimeOffset.UtcNow))
+                .ToArray()), DateTimeOffset.UtcNow);
         if (string.IsNullOrWhiteSpace(system.ActiveFailsafeMessage))
         {
             return diagnostics;
@@ -4508,7 +4572,8 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
             BatteryRemainingPercent: BatteryRemainingPercent(system),
             BatteryVoltageVolts: BatteryVoltageMillivolts(system) is { } voltage ? voltage / 1000d : null,
             BatteryObservedAt: BatteryObservedAt(system),
-            GimbalYawInEarthFrame: GimbalTelemetryFor(system)?.YawInEarthFrame);
+            GimbalYawInEarthFrame: GimbalTelemetryFor(system)?.YawInEarthFrame,
+            Batteries: BatteriesFor(system, DateTimeOffset.UtcNow));
     }
 
     private MavlinkGimbalState? GimbalFor(SystemState system)
@@ -5563,6 +5628,8 @@ public sealed class MavlinkConnection : IManagedConnection, IMavlinkParameterCli
         public sbyte? BatteryStatusRemainingPercent { get; set; }
         public DateTimeOffset? BatteryStatusObservedAt { get; set; }
         public uint? BatteryFaults { get; set; }
+        public Dictionary<byte, BatteryTelemetrySnapshot> Batteries { get; } = [];
+        public BatteryTelemetrySnapshot? LegacyBattery { get; set; }
         public float? VibrationX { get; set; }
         public float? VibrationY { get; set; }
         public float? VibrationZ { get; set; }

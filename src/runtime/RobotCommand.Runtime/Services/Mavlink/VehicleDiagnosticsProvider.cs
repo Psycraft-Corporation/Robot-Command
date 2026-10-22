@@ -1,4 +1,5 @@
 using System.Globalization;
+using RobotCommand.Core;
 using RobotCommand.Models;
 
 namespace RobotCommand.Services.Mavlink;
@@ -42,7 +43,8 @@ public sealed record MavlinkDiagnosticEvidence(
     double? PacketLossPercent,
     double? SignalToNoiseDb,
     IReadOnlyList<VehicleDiagnosticMessage> RecentMessages,
-    IReadOnlyDictionary<string, DateTimeOffset> ActiveTextBlockers);
+    IReadOnlyDictionary<string, DateTimeOffset> ActiveTextBlockers,
+    IReadOnlyList<BatteryHealthSnapshot>? BatteryHealth = null);
 
 public interface IVehicleDiagnosticsProvider
 {
@@ -156,7 +158,10 @@ public sealed class Px4VehicleDiagnosticsProvider : IVehicleDiagnosticsProvider
             checks, evidence.RecentMessages.TakeLast(100).Reverse().ToArray(), evidence.ObservedAt,
             evidence.SystemId, evidence.ComponentId, evidence.Version, evidence.Mode, evidence.Armed, evidence.LandedState,
             evidence.BatteryRemainingPercent is >= 0 and <= 100 ? evidence.BatteryRemainingPercent : null,
-            evidence.BatteryVoltageMillivolts is { } voltage ? voltage / 1000d : null);
+            evidence.BatteryVoltageMillivolts is { } voltage ? voltage / 1000d : null)
+        {
+            Batteries = evidence.BatteryHealth ?? []
+        };
     }
 
     private static void AddSensorCheck(List<VehicleDiagnosticCheck> checks, MavlinkDiagnosticEvidence evidence, uint mask,
@@ -242,6 +247,11 @@ public sealed class Px4VehicleDiagnosticsProvider : IVehicleDiagnosticsProvider
 
     private static void AddBatteryCheck(List<VehicleDiagnosticCheck> checks, MavlinkDiagnosticEvidence evidence)
     {
+        if (evidence.BatteryHealth is { Count: > 0 } batteryHealth)
+        {
+            AddBatteryHealthCheck(checks, batteryHealth, "PX4_BATTERY");
+            return;
+        }
         var voltage = evidence.BatteryVoltageMillivolts;
         var remaining = evidence.BatteryRemainingPercent;
         if (voltage is null && remaining is null)
@@ -257,6 +267,23 @@ public sealed class Px4VehicleDiagnosticsProvider : IVehicleDiagnosticsProvider
             faulted ? $"PX4 reports battery fault mask 0x{evidence.BatteryFaults:X}."
                 : $"{(voltage is null ? "Voltage not reported" : $"{voltage.Value / 1000d:0.00} V")}; {(remaining is null or < 0 ? "remaining not reported" : $"{remaining}% remaining")}.",
             faulted ? ArmOperations : null));
+    }
+
+    internal static void AddBatteryHealthCheck(List<VehicleDiagnosticCheck> checks, IReadOnlyList<BatteryHealthSnapshot> batteries, string code)
+    {
+        var state = BatteryHealthAssessment.Worst(batteries);
+        var detail = string.Join("; ", batteries.Select(item =>
+            $"Battery {item.Telemetry.Id}: {(item.Telemetry.RemainingPercent is { } remaining ? $"{remaining:0}%" : "percentage not reported")}, " +
+            $"{(item.Telemetry.PackVoltageVolts is { } volts ? $"{volts:0.00} V" : "voltage not reported")}, {item.State}"));
+        var checkState = state switch
+        {
+            BatteryHealthState.Healthy => VehicleDiagnosticCheckState.Passed,
+            BatteryHealthState.Low or BatteryHealthState.Stale => VehicleDiagnosticCheckState.Warning,
+            BatteryHealthState.Critical or BatteryHealthState.Faulted => VehicleDiagnosticCheckState.Failed,
+            _ => VehicleDiagnosticCheckState.Unknown
+        };
+        checks.Add(Check(code, "Power", "Battery", checkState, detail,
+            state is BatteryHealthState.Critical or BatteryHealthState.Faulted ? ArmOperations : null));
     }
 
     private static void AddVibrationCheck(List<VehicleDiagnosticCheck> checks, MavlinkDiagnosticEvidence evidence)
@@ -367,14 +394,19 @@ public sealed class ArduPilotVehicleDiagnosticsProvider : IVehicleDiagnosticsPro
             global ? VehicleDiagnosticCheckState.Passed : VehicleDiagnosticCheckState.Warning,
             global ? $"Global position {lat:0.000000}, {lon:0.000000}." : "No valid global position has been reported.", NavigationOperations));
 
-        var batteryFault = evidence.BatteryFaults is > 0;
-        var batteryLow = evidence.BatteryRemainingPercent is >= 0 and <= 20;
-        checks.Add(Check("ARDUPILOT_BATTERY", "Power", "Battery",
-            batteryFault ? VehicleDiagnosticCheckState.Failed : batteryLow ? VehicleDiagnosticCheckState.Warning :
-            evidence.BatteryVoltageMillivolts is null && evidence.BatteryRemainingPercent is null ? VehicleDiagnosticCheckState.Unknown : VehicleDiagnosticCheckState.Passed,
-            batteryFault ? $"ArduPilot reports battery fault mask 0x{evidence.BatteryFaults:X}." :
-            batteryLow ? $"{evidence.BatteryVoltageMillivolts / 1000d:0.00} V; {evidence.BatteryRemainingPercent}% remaining." :
-            evidence.BatteryVoltageMillivolts is null && evidence.BatteryRemainingPercent is null ? "Battery status has not been reported." : "Battery telemetry is within the reported limits."));
+        if (evidence.BatteryHealth is { Count: > 0 } batteryHealth)
+            Px4VehicleDiagnosticsProvider.AddBatteryHealthCheck(checks, batteryHealth, "ARDUPILOT_BATTERY");
+        else
+        {
+            var batteryFault = evidence.BatteryFaults is > 0;
+            var batteryLow = evidence.BatteryRemainingPercent is >= 0 and <= 20;
+            checks.Add(Check("ARDUPILOT_BATTERY", "Power", "Battery",
+                batteryFault ? VehicleDiagnosticCheckState.Failed : batteryLow ? VehicleDiagnosticCheckState.Warning :
+                evidence.BatteryVoltageMillivolts is null && evidence.BatteryRemainingPercent is null ? VehicleDiagnosticCheckState.Unknown : VehicleDiagnosticCheckState.Passed,
+                batteryFault ? $"ArduPilot reports battery fault mask 0x{evidence.BatteryFaults:X}." :
+                batteryLow ? $"{evidence.BatteryVoltageMillivolts / 1000d:0.00} V; {evidence.BatteryRemainingPercent}% remaining." :
+                evidence.BatteryVoltageMillivolts is null && evidence.BatteryRemainingPercent is null ? "Battery status has not been reported." : "Battery telemetry is within the reported limits."));
+        }
 
         var linkState = evidence.PacketLossPercent is >= 30 ? VehicleDiagnosticCheckState.Failed :
             evidence.PacketLossPercent is >= 10 || evidence.SignalToNoiseDb is < 6 ? VehicleDiagnosticCheckState.Warning :
@@ -418,7 +450,10 @@ public sealed class ArduPilotVehicleDiagnosticsProvider : IVehicleDiagnosticsPro
             checks, evidence.RecentMessages.TakeLast(100).Reverse().ToArray(), evidence.ObservedAt,
             evidence.SystemId, evidence.ComponentId, evidence.Version, evidence.Mode, evidence.Armed, evidence.LandedState,
             evidence.BatteryRemainingPercent is >= 0 and <= 100 ? evidence.BatteryRemainingPercent : null,
-            evidence.BatteryVoltageMillivolts is { } voltage ? voltage / 1000d : null);
+            evidence.BatteryVoltageMillivolts is { } voltage ? voltage / 1000d : null)
+        {
+            Batteries = evidence.BatteryHealth ?? []
+        };
     }
 
     private static void AddSensor(List<VehicleDiagnosticCheck> checks, MavlinkDiagnosticEvidence evidence, uint mask, string code, string name, bool required, IReadOnlyList<OperatorCommandKind>? affected)

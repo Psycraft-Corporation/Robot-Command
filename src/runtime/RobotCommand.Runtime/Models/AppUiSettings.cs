@@ -51,4 +51,7 @@ public sealed record AppUiSettings(
 
     [JsonPropertyName("formationGovernor")]
     public FormationGovernorSettings FormationGovernor { get; init; } = FormationGovernorSettings.Defaults;
+
+    [JsonPropertyName("batteryConfigurations")]
+    public Dictionary<string, UnitBatteryConfiguration> BatteryConfigurations { get; init; } = new(StringComparer.Ordinal);
 }

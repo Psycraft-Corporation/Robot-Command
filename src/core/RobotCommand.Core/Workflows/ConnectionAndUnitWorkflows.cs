@@ -101,7 +101,8 @@ public sealed record UnitTelemetryObservation(
     double? GimbalYawDegrees = null,
     double? GimbalRollDegrees = null,
     double? CameraZoomPercent = null,
-    bool? CameraRecordingVideo = null);
+    bool? CameraRecordingVideo = null,
+    IReadOnlyList<BatteryTelemetrySnapshot>? Batteries = null);
 
 public sealed record UnitDiagnosticsObservation(
     string OverallStatus,

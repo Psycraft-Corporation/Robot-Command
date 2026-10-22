@@ -1,3 +1,5 @@
+using RobotCommand.Core;
+
 namespace RobotCommand.Models;
 
 public enum VehicleDiagnosticStatus
@@ -87,6 +89,7 @@ public sealed record VehicleDiagnosticsSnapshot(
     double? BatteryRemainingPercent = null,
     double? BatteryVoltageVolts = null)
 {
+    public IReadOnlyList<BatteryHealthSnapshot> Batteries { get; init; } = [];
     public IReadOnlyList<VehicleDiagnosticCheck> Blockers => Checks
         .Where(item => item.State == VehicleDiagnosticCheckState.Failed)
         .ToArray();

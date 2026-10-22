@@ -296,7 +296,8 @@ internal static class AppHost
                   serviceProvider.GetRequiredService<IGhostProfileWorkflow>(),
                   serviceProvider.GetRequiredService<IFormationAssignmentWorkflow>(),
                   serviceProvider.GetRequiredService<IFormationAuthoringWorkflow>(),
-                  serviceProvider.GetRequiredService<UnitsLibraryViewModel>()));
+                  serviceProvider.GetRequiredService<UnitsLibraryViewModel>(),
+                  serviceProvider.GetRequiredService<IApplicationSettingsService>()));
         services.AddSingleton<ApplicationStatusViewModel>();
 
         services.AddSingleton<OperationalMapViewModel>();

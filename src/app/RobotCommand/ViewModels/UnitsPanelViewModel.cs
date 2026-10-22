@@ -34,6 +34,7 @@ public sealed class UnitsPanelViewModel : ObservableObject
     private readonly IManualControlService? _manualControl;
     private readonly IUnitDefinitionService? _reconciliation;
     private readonly IUnitSettingsService? _unitSettings;
+    private readonly IApplicationSettingsService? _applicationSettings;
     private readonly IUnitObservationWorkflow _observations;
     private readonly IGhostUnitWorkflow? _ghostWorkflow;
     private readonly IFlightMissionWorkflow? _flightMissions;
@@ -67,6 +68,10 @@ public sealed class UnitsPanelViewModel : ObservableObject
     private GhostProfileSnapshot? _selectedGhostProfile;
     private FormationWorkflowSnapshot? _selectedAuthoredFormation;
     private string _teamEntryHeading = "0";
+    private double? _batteryCellCount;
+    private double? _batteryLowVoltagePerCell;
+    private double? _batteryCriticalVoltagePerCell;
+    private string _batteryConfigurationMessage = string.Empty;
 
     public UnitsPanelViewModel(
         IEntityStore<string, RuntimeRecord> runtimeStore,
@@ -94,7 +99,8 @@ public sealed class UnitsPanelViewModel : ObservableObject
         IGhostProfileWorkflow? ghostProfiles = null,
         IFormationAssignmentWorkflow? formationAssignment = null,
         IFormationAuthoringWorkflow? formationAuthoring = null,
-        UnitsLibraryViewModel? unitLibrary = null)
+        UnitsLibraryViewModel? unitLibrary = null,
+        IApplicationSettingsService? applicationSettings = null)
     {
         _runtimeStore = runtimeStore; _connectionStore = connectionStore; _selection = selection; _vehicleStore = vehicleStore;
         _telemetryStore = telemetryStore; _commandStore = commandStore;
@@ -104,6 +110,7 @@ public sealed class UnitsPanelViewModel : ObservableObject
         _manualControl = manualControl;
         _reconciliation = reconciliation;
         _unitSettings = unitSettings;
+        _applicationSettings = applicationSettings;
         _observations = observations ?? EmptyUnitObservationWorkflow.Instance;
         _ghostWorkflow = ghostWorkflow;
         _flightMissions = flightMissions;
@@ -117,6 +124,7 @@ public sealed class UnitsPanelViewModel : ObservableObject
         _ghostProfiles = ghostProfiles ?? new GhostProfileWorkflow();
         _dispatcher = dispatcher ?? new InlineUiDispatcher();
         if (_unitSettings is not null) _unitSettings.Changed += (_, _) => RefreshDetails();
+        if (_applicationSettings is not null) _applicationSettings.Changed += OnApplicationSettingsChanged;
         if (_manualControl is not null) _manualControl.Changed += (_, _) => RefreshDetails();
         MapNavigation = mapNavigation;
         if (_operatorControls is not null)
@@ -128,6 +136,8 @@ public sealed class UnitsPanelViewModel : ObservableObject
         AuthoredFormations = new ObservableCollection<FormationWorkflowSnapshot>(_formationAuthoring?.Formations ?? []);
         _selectedGhostProfile = GhostProfiles.FirstOrDefault(profile => profile.Id == GhostProfileDefaults.Dracula.Id) ?? GhostProfiles.FirstOrDefault();
         ClearSelectionCommand = new RelayCommand(_ => _selection.Clear());
+        SaveBatteryConfigurationCommand = new AsyncRelayCommand(SaveBatteryConfigurationAsync, CanSaveBatteryConfiguration);
+        ClearBatteryConfigurationCommand = new AsyncRelayCommand(ClearBatteryConfigurationAsync, () => HasBatteryConfiguration);
         SelectTeamCommand = new RelayCommand(parameter =>
         {
             if (parameter is string teamId)
@@ -348,6 +358,7 @@ public sealed class UnitsPanelViewModel : ObservableObject
                 _selection.Clear();
             }
 
+            LoadBatteryConfiguration();
             RefreshDetails();
         }
     }
@@ -469,24 +480,47 @@ public sealed class UnitsPanelViewModel : ObservableObject
         get
         {
             var telemetry = SelectedObservation?.Telemetry ?? ToTelemetryObservation(SelectedTelemetry, SelectedDiagnostics);
-            return telemetry?.BatteryRemainingPercent is double percent && double.IsFinite(percent)
-                ? $"{Math.Clamp(percent, 0, 100):0}%"
-                : string.Empty;
+            var batteries = AssessBatteries(SelectedObservation?.Id ?? SelectedUnit?.Id, telemetry);
+            if (batteries.Length == 0) return LocalizationService.Current.Get("BatteryUnknown");
+            var worstState = BatteryHealthAssessment.Worst(batteries);
+            var worst = batteries.First(item => item.State == worstState);
+            var percent = worst.Telemetry.RemainingPercent is { } remaining ? $"{Math.Clamp(remaining, 0, 100):0}%" : "—%";
+            var voltage = worst.Telemetry.PackVoltageVolts is { } pack ? $"{pack:0.0} V" : "— V";
+            return $"{percent} · {voltage} · {BatteryStateLabel(worst.State)}";
         }
     }
+
+    public string SelectedBatteryDetails
+    {
+        get
+        {
+            var telemetry = SelectedObservation?.Telemetry ?? ToTelemetryObservation(SelectedTelemetry, SelectedDiagnostics);
+            var batteries = AssessBatteries(SelectedObservation?.Id ?? SelectedUnit?.Id, telemetry);
+            return string.Join(Environment.NewLine, batteries.Select(item =>
+            {
+                var percentage = item.Telemetry.RemainingPercent is { } percent ? $"{percent:0}%" : "—%";
+                var voltage = item.Telemetry.PackVoltageVolts is { } pack ? $"{pack:0.00} V" : "— V";
+                var cell = item.MinimumCellVoltageVolts is { } minCell ? $" · min {minCell:0.00} V/cell" : string.Empty;
+                return $"Battery {item.Telemetry.Id}: {percentage} · {voltage}{cell} · {BatteryStateLabel(item.State)} · {FormatAge(item.Telemetry.ObservedAt)} · {item.Telemetry.Source}";
+            }));
+        }
+    }
+
+    public double? BatteryCellCount { get => _batteryCellCount; set { if (SetProperty(ref _batteryCellCount, value)) (SaveBatteryConfigurationCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged(); } }
+    public double? BatteryLowVoltagePerCell { get => _batteryLowVoltagePerCell; set { if (SetProperty(ref _batteryLowVoltagePerCell, value)) (SaveBatteryConfigurationCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged(); } }
+    public double? BatteryCriticalVoltagePerCell { get => _batteryCriticalVoltagePerCell; set { if (SetProperty(ref _batteryCriticalVoltagePerCell, value)) (SaveBatteryConfigurationCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged(); } }
+    public string BatteryConfigurationMessage { get => _batteryConfigurationMessage; private set => SetProperty(ref _batteryConfigurationMessage, value); }
+    public bool HasBatteryConfiguration => !string.IsNullOrEmpty(SelectedBatteryUnitId()) && _applicationSettings?.Current.BatteryConfigurations.ContainsKey(SelectedBatteryUnitId()) == true;
+    public ICommand SaveBatteryConfigurationCommand { get; }
+    public ICommand ClearBatteryConfigurationCommand { get; }
 
     public string SelectedBatteryTooltip
     {
         get
         {
             var telemetry = SelectedObservation?.Telemetry ?? ToTelemetryObservation(SelectedTelemetry, SelectedDiagnostics);
-            if (telemetry?.BatteryRemainingPercent is not double percent || !double.IsFinite(percent))
-                return LocalizationService.Current.Get("UnitBatteryNotReported");
-            var voltage = telemetry.BatteryVoltageVolts is double volts && double.IsFinite(volts) ? $"; {volts:0.0} V" : string.Empty;
-            var freshness = telemetry.BatteryObservedAt is { } observedAt
-                ? $" Last update: {FormatAge(observedAt)}."
-                : string.Empty;
-            return string.Format(CultureInfo.CurrentCulture, LocalizationService.Current.Get("UnitBatteryTooltip"), $"{percent:0}%{voltage}", freshness);
+            var details = SelectedBatteryDetails;
+            return string.IsNullOrWhiteSpace(details) ? LocalizationService.Current.Get("UnitBatteryNotReported") : details;
         }
     }
 
@@ -702,7 +736,7 @@ public sealed class UnitsPanelViewModel : ObservableObject
                 telemetry.VelocityNorthMetresPerSecond, telemetry.VelocityEastMetresPerSecond, telemetry.VelocityDownMetresPerSecond,
                 telemetry.HeadingDegrees, telemetry.IsStale, telemetry.ObservedAt, telemetry.BatteryRemainingPercent, telemetry.BatteryVoltageVolts, telemetry.BatteryObservedAt,
                 telemetry.GimbalPitchDegrees, telemetry.GimbalYawDegrees, telemetry.GimbalRollDegrees,
-                telemetry.CameraZoomPercent, telemetry.CameraRecordingVideo);
+                telemetry.CameraZoomPercent, telemetry.CameraRecordingVideo, telemetry.Batteries);
     public ICommand ClearSelectionCommand { get; }
     public ICommand SelectTeamCommand { get; }
     public ICommand CreateGhostCommand { get; }
@@ -1121,7 +1155,8 @@ public sealed class UnitsPanelViewModel : ObservableObject
                     Units.Add(new UnitListItemViewModel(
                         record,
                         record.VehicleId is null ? null : _reconciliation?.FindBySource(record.VehicleId),
-                        observation));
+                        observation,
+                        _applicationSettings?.Current.BatteryConfigurations));
                     collectionChanged = true;
                 }
                 else
@@ -1129,7 +1164,8 @@ public sealed class UnitsPanelViewModel : ObservableObject
                     item.Update(
                         record,
                         record.VehicleId is null ? null : _reconciliation?.FindBySource(record.VehicleId),
-                        FindObservation(record));
+                        FindObservation(record),
+                        _applicationSettings?.Current.BatteryConfigurations);
                 }
             }
 
@@ -1607,7 +1643,10 @@ public sealed class UnitsPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedPosition)); OnPropertyChanged(nameof(SelectedHeading)); OnPropertyChanged(nameof(SelectedVehicleState)); OnPropertyChanged(nameof(SelectedCurrentAction));
         OnPropertyChanged(nameof(HasSelectedGimbalTelemetry)); OnPropertyChanged(nameof(SelectedGimbalTelemetry));
         OnPropertyChanged(nameof(SelectedVelocity)); OnPropertyChanged(nameof(SelectedVerticalSpeed)); OnPropertyChanged(nameof(SelectedOperatorDistance));
-        OnPropertyChanged(nameof(SelectedBattery)); OnPropertyChanged(nameof(SelectedBatteryTooltip)); OnPropertyChanged(nameof(SelectedSignalTooltip));
+        OnPropertyChanged(nameof(SelectedBattery)); OnPropertyChanged(nameof(SelectedBatteryDetails)); OnPropertyChanged(nameof(SelectedBatteryTooltip)); OnPropertyChanged(nameof(SelectedSignalTooltip));
+        OnPropertyChanged(nameof(HasBatteryConfiguration));
+        (SaveBatteryConfigurationCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
+        (ClearBatteryConfigurationCommand as AsyncRelayCommand)?.RaiseCanExecuteChanged();
         OnPropertyChanged(nameof(HasSelectedConnectionChips));
         OnPropertyChanged(nameof(SelectedMissionExecution)); OnPropertyChanged(nameof(HasSelectedMissionExecution));
         OnPropertyChanged(nameof(SelectedMissionExecutionState)); OnPropertyChanged(nameof(SelectedMissionExecutionSummary));
@@ -1624,6 +1663,88 @@ public sealed class UnitsPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedConnections)); OnPropertyChanged(nameof(SelectedPlatform)); OnPropertyChanged(nameof(SelectedVersion));
         (ManageUnitConnectionsCommand as RelayCommand)?.RaiseCanExecuteChanged();
     }
+
+    private BatteryHealthSnapshot[] AssessBatteries(string? unitId, UnitTelemetryObservation? telemetry)
+    {
+        if (telemetry is null) return [];
+        var samples = telemetry.Batteries;
+        if (samples is not { Count: > 0 } && (telemetry.BatteryRemainingPercent is not null || telemetry.BatteryVoltageVolts is not null))
+        {
+            samples = [new BatteryTelemetrySnapshot(
+                0, telemetry.BatteryRemainingPercent, telemetry.BatteryVoltageVolts, [], null, null, null, null,
+                telemetry.BatteryObservedAt ?? telemetry.ObservedAt ?? DateTimeOffset.MinValue, "Legacy telemetry")];
+        }
+        var configuration = unitId is not null && _applicationSettings?.Current.BatteryConfigurations.TryGetValue(unitId, out var saved) == true
+            ? saved
+            : null;
+        return (samples ?? []).Select(item => BatteryHealthAssessment.Assess(item, configuration, DateTimeOffset.UtcNow)).ToArray();
+    }
+
+    private static string BatteryStateLabel(BatteryHealthState state)
+        => LocalizationService.Current.Get($"BatteryState{state}");
+
+    private bool CanSaveBatteryConfiguration()
+        => SelectedUnit is not null && _applicationSettings is not null &&
+           BatteryCellCount is >= 1 and <= 16 &&
+           BatteryLowVoltagePerCell is > 0 and <= 5 &&
+           BatteryCriticalVoltagePerCell is > 0 and <= 5 &&
+           BatteryCriticalVoltagePerCell < BatteryLowVoltagePerCell;
+
+    private async Task SaveBatteryConfigurationAsync(CancellationToken cancellationToken)
+    {
+        if (!CanSaveBatteryConfiguration() || SelectedUnit is null || _applicationSettings is null) return;
+        var configuration = new UnitBatteryConfiguration(
+            (int)Math.Round(BatteryCellCount!.Value), BatteryLowVoltagePerCell!.Value, BatteryCriticalVoltagePerCell!.Value);
+        if (!configuration.IsValid)
+        {
+            BatteryConfigurationMessage = LocalizationService.Current.Get("BatteryConfigurationInvalid");
+            return;
+        }
+        await _applicationSettings.SetBatteryConfigurationAsync(SelectedBatteryUnitId(), configuration, cancellationToken);
+        BatteryConfigurationMessage = LocalizationService.Current.Get("BatteryConfigurationSaved");
+        RefreshDetails();
+    }
+
+    private async Task ClearBatteryConfigurationAsync(CancellationToken cancellationToken)
+    {
+        if (SelectedUnit is null || _applicationSettings is null) return;
+        await _applicationSettings.SetBatteryConfigurationAsync(SelectedBatteryUnitId(), null, cancellationToken);
+        BatteryConfigurationMessage = LocalizationService.Current.Get("BatteryConfigurationCleared");
+        RefreshDetails();
+    }
+
+    private void LoadBatteryConfiguration()
+    {
+        var unitId = SelectedBatteryUnitId();
+        var configuration = !string.IsNullOrEmpty(unitId) && _applicationSettings?.Current.BatteryConfigurations.TryGetValue(unitId, out var saved) == true
+            ? saved
+            : null;
+        _batteryCellCount = configuration?.CellCount;
+        _batteryLowVoltagePerCell = configuration?.LowVoltagePerCell;
+        _batteryCriticalVoltagePerCell = configuration?.CriticalVoltagePerCell;
+        _batteryConfigurationMessage = string.Empty;
+        OnPropertyChanged(nameof(BatteryCellCount));
+        OnPropertyChanged(nameof(BatteryLowVoltagePerCell));
+        OnPropertyChanged(nameof(BatteryCriticalVoltagePerCell));
+        OnPropertyChanged(nameof(BatteryConfigurationMessage));
+    }
+
+    private string SelectedBatteryUnitId()
+        => SelectedObservation?.Id ?? SelectedUnit?.VehicleId ?? SelectedUnit?.Id ?? string.Empty;
+
+    private void OnApplicationSettingsChanged(object? sender, EventArgs e)
+    {
+        LoadBatteryConfiguration();
+        RefreshDetails();
+    }
+
+    private static string BatteryBrush(BatteryHealthState state) => state switch
+    {
+        BatteryHealthState.Healthy => "#32D583",
+        BatteryHealthState.Low or BatteryHealthState.Stale or BatteryHealthState.Unverified => "#F5C451",
+        BatteryHealthState.Critical or BatteryHealthState.Faulted => "#F05252",
+        _ => "#8A96A8"
+    };
 
     private IEnumerable<UnitStatusIndicatorViewModel> BuildStatusIndicators(UnitObservationSnapshot? observation)
     {
@@ -1642,10 +1763,11 @@ public sealed class UnitsPanelViewModel : ObservableObject
             $"Vehicle state: {vehicleState}.");
 
         var battery = SelectedBattery;
+        var batteryState = BatteryHealthAssessment.Worst(AssessBatteries(SelectedObservation?.Id ?? SelectedUnit?.Id, SelectedObservation?.Telemetry));
         yield return new UnitStatusIndicatorViewModel(
             string.IsNullOrEmpty(battery) ? "?" : "▣",
             battery,
-            string.IsNullOrEmpty(battery) ? "#8A96A8" : battery.TrimEnd('%') is { } raw && double.TryParse(raw, out var percent) && percent <= 20 ? "#F5C451" : "#32D583",
+            BatteryBrush(batteryState),
             SelectedBatteryTooltip);
 
         var signal = BuildSignalIndicator(observation);
@@ -1787,6 +1909,7 @@ public sealed class UnitListItemViewModel : ObservableObject
     private RuntimeRecord _record;
     private ManualUnitDefinition? _association;
     private UnitObservationSnapshot? _observation;
+    private IReadOnlyDictionary<string, UnitBatteryConfiguration> _batteryConfigurations = new Dictionary<string, UnitBatteryConfiguration>();
     private string? _teamId;
     private string? _teamName;
     private int _teamOrder = -1;
@@ -1799,11 +1922,13 @@ public sealed class UnitListItemViewModel : ObservableObject
     private static readonly IBrush SelectedRowBrush = new SolidColorBrush(Color.Parse("#8F0B19"));
     private static readonly IBrush TeamSelectedRowBrush = new SolidColorBrush(Color.Parse("#244C68"));
 
-    public UnitListItemViewModel(RuntimeRecord record, ManualUnitDefinition? association = null, UnitObservationSnapshot? observation = null)
+    public UnitListItemViewModel(RuntimeRecord record, ManualUnitDefinition? association = null, UnitObservationSnapshot? observation = null,
+        IReadOnlyDictionary<string, UnitBatteryConfiguration>? batteryConfigurations = null)
     {
         _record = record;
         _association = association;
         _observation = observation;
+        _batteryConfigurations = batteryConfigurations ?? _batteryConfigurations;
         UpdateStatusIndicators();
     }
 
@@ -1925,7 +2050,8 @@ public sealed class UnitListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(RowBackground));
     }
 
-    public void Update(RuntimeRecord record, ManualUnitDefinition? association = null, UnitObservationSnapshot? observation = null)
+    public void Update(RuntimeRecord record, ManualUnitDefinition? association = null, UnitObservationSnapshot? observation = null,
+        IReadOnlyDictionary<string, UnitBatteryConfiguration>? batteryConfigurations = null)
     {
         var previousRecord = _record;
         var previousAssociation = _association;
@@ -1933,6 +2059,7 @@ public sealed class UnitListItemViewModel : ObservableObject
         _record = record;
         _association = association;
         _observation = observation;
+        _batteryConfigurations = batteryConfigurations ?? _batteryConfigurations;
         if (!Equals(previousRecord, record)) OnPropertyChanged(nameof(Record));
         if (!string.Equals(previousRecord.VehicleName, record.VehicleName, StringComparison.Ordinal)) OnPropertyChanged(nameof(VehicleName));
         if (!string.Equals(previousRecord.Name, record.Name, StringComparison.Ordinal)) OnPropertyChanged(nameof(Name));
@@ -1952,7 +2079,7 @@ public sealed class UnitListItemViewModel : ObservableObject
 
     private void UpdateStatusIndicators()
     {
-        var next = BuildStatusIndicators(_observation);
+        var next = BuildStatusIndicators(_observation, _batteryConfigurations);
         while (_listStatusIndicators.Count > next.Count)
             _listStatusIndicators.RemoveAt(_listStatusIndicators.Count - 1);
         for (var index = 0; index < next.Count; index++)
@@ -1975,15 +2102,33 @@ public sealed class UnitListItemViewModel : ObservableObject
         return string.IsNullOrWhiteSpace(profile) ? string.Empty : profile;
     }
 
-    private static IReadOnlyList<UnitStatusIndicatorViewModel> BuildStatusIndicators(UnitObservationSnapshot? observation)
+    private static IReadOnlyList<UnitStatusIndicatorViewModel> BuildStatusIndicators(
+        UnitObservationSnapshot? observation,
+        IReadOnlyDictionary<string, UnitBatteryConfiguration> batteryConfigurations)
     {
         var localization = LocalizationService.Current;
         var telemetry = observation?.Telemetry;
-        var battery = telemetry?.BatteryRemainingPercent is double percent && double.IsFinite(percent)
-            ? $"{Math.Clamp(percent, 0, 100):0}%"
-            : string.Empty;
-        var batteryBrush = string.IsNullOrEmpty(battery) ? "#8A96A8" : battery.TrimEnd('%') is { } raw && double.TryParse(raw, out var value) && value <= 20 ? "#F5C451" : "#32D583";
-        var batteryTooltip = string.IsNullOrEmpty(battery) ? localization.Get("UnitBatteryNotReported") : string.Format(CultureInfo.CurrentCulture, localization.Get("UnitBatteryTooltipShort"), battery);
+        var configuration = observation is not null && batteryConfigurations.TryGetValue(observation.Id, out var saved) ? saved : null;
+        var samples = telemetry?.Batteries;
+        if (samples is not { Count: > 0 } && telemetry is not null &&
+            (telemetry.BatteryRemainingPercent is not null || telemetry.BatteryVoltageVolts is not null))
+            samples = [new BatteryTelemetrySnapshot(0, telemetry.BatteryRemainingPercent, telemetry.BatteryVoltageVolts, [], null, null, null, null,
+                telemetry.BatteryObservedAt ?? telemetry.ObservedAt ?? DateTimeOffset.MinValue, "Legacy telemetry")];
+        var health = (samples ?? []).Select(sample => BatteryHealthAssessment.Assess(sample, configuration, DateTimeOffset.UtcNow)).ToArray();
+        var batteryState = BatteryHealthAssessment.Worst(health);
+        var worst = health.FirstOrDefault(item => item.State == batteryState);
+        var battery = worst is null
+            ? localization.Get("BatteryUnknown")
+            : $"{(worst.Telemetry.RemainingPercent is { } percent ? $"{percent:0}%" : "—%")} · {(worst.Telemetry.PackVoltageVolts is { } volts ? $"{volts:0.0} V" : "— V")} · {localization.Get($"BatteryState{batteryState}")}";
+        var batteryBrush = batteryState switch
+        {
+            BatteryHealthState.Healthy => "#32D583",
+            BatteryHealthState.Low or BatteryHealthState.Stale or BatteryHealthState.Unverified => "#F5C451",
+            BatteryHealthState.Critical or BatteryHealthState.Faulted => "#F05252",
+            _ => "#8A96A8"
+        };
+        var batteryTooltip = health.Length == 0 ? localization.Get("UnitBatteryNotReported") : string.Join(Environment.NewLine, health.Select(item =>
+            $"Battery {item.Telemetry.Id}: {(item.Telemetry.RemainingPercent is { } percent ? $"{percent:0}%" : "—%")} · {(item.Telemetry.PackVoltageVolts is { } volts ? $"{volts:0.00} V" : "— V")} · {localization.Get($"BatteryState{item.State}")} · {item.Telemetry.Source}"));
 
         var links = observation?.Links ?? [];
         var linkStatus = UnitLinkHealthPresentation.Create(links);
