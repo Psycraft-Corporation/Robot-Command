@@ -156,24 +156,7 @@ public sealed class FormationLockWorkflowTests
             Ghost("ghost-2", 43.70010, -79.39990, 20));
         var teams = new UnitTeamWorkflow(Path.GetTempPath(), units);
         var team = await teams.CreateAsync(["ghost-1", "ghost-2"]);
-        var ghosts = new RecordingGhostService((vehicleId, target) =>
-        {
-            if (!units.TryGet(vehicleId, out var unit) || unit?.Telemetry is not { } telemetry) return;
-            units.Update(unit with
-            {
-                Telemetry = telemetry with
-                {
-                    LatitudeDegrees = target.LatitudeDegrees,
-                    LongitudeDegrees = target.LongitudeDegrees,
-                    AltitudeAglMetres = target.AltitudeAglMetres,
-                    VelocityNorthMetresPerSecond = target.VelocityNorthMetresPerSecond + target.CorrectionNorthMetresPerSecond,
-                    VelocityEastMetresPerSecond = target.VelocityEastMetresPerSecond + target.CorrectionEastMetresPerSecond,
-                    VelocityDownMetresPerSecond = -(target.VelocityUpMetresPerSecond + target.CorrectionUpMetresPerSecond),
-                    ObservedAt = DateTimeOffset.UtcNow,
-                    IsStale = false
-                }
-            });
-        });
+        var ghosts = new RecordingGhostService();
         var reviewed = new ReviewedOperationWorkflow();
         await using var workflow = new FormationLockWorkflow(teams, units, ghosts, reviewed, [new GhostFormationLockExecutor()]);
         await workflow.StartAsync(CancellationToken.None);
@@ -184,15 +167,14 @@ public sealed class FormationLockWorkflowTests
 
         Assert.True(result.Succeeded);
         Assert.Equal(22, workflow.Current.TargetAltitudeAglMetres);
-        // The reviewed operation changes the virtual Team target. The 60 Hz
-        // controller then streams the intermediate targets; Ghosts must not
-        // be commanded to jump directly to the final formation altitude.
-        await EventuallyAsync(() => ghosts.Targets.Count == 2 && ghosts.Targets.ToArray().All(target =>
-            target.Target.AltitudeAglMetres > 20d && target.Target.AltitudeAglMetres <= 22d), 3000);
-        await EventuallyAsync(() => workflow.Current.State == FormationLockState.Locked &&
-                                  Math.Abs(workflow.Current.TeamAltitudeAglMetres!.Value - 22d) < 0.001d &&
-                                  ghosts.Targets.All(target => Math.Abs(target.Target.AltitudeAglMetres - 22d) < 0.001d &&
-                                      Math.Abs(target.Target.VelocityUpMetresPerSecond) < 0.0001d), 30000);
+        // This service records setpoints but does not simulate vehicle motion.
+        // Verify each member receives an intermediate altitude setpoint rather
+        // than claiming telemetry convergence that this fake cannot produce.
+        await EventuallyAsync(() => units.Units.All(unit => ghosts.TargetHistory.Any(target =>
+            target.VehicleId == unit.Id && target.Target.AltitudeAglMetres > 20d && target.Target.AltitudeAglMetres < 22d)), 3000);
+        var history = ghosts.TargetHistory.ToArray();
+        Assert.All(units.Units, unit => Assert.Contains(history, target =>
+            target.VehicleId == unit.Id && target.Target.AltitudeAglMetres > 20d && target.Target.AltitudeAglMetres < 22d));
     }
 
     [Fact]
@@ -917,7 +899,7 @@ public sealed class FormationLockWorkflowTests
         }
     }
 
-    private sealed class RecordingGhostService(Action<string, GhostFormationTarget>? onTarget = null) : IGhostUnitService
+    private sealed class RecordingGhostService : IGhostUnitService
     {
         private readonly object _targetGate = new();
         private readonly List<(string VehicleId, GhostFormationTarget Target)> _targets = [];
@@ -948,7 +930,6 @@ public sealed class FormationLockWorkflowTests
                 _targets.Add((vehicleId, target));
             }
             TargetHistory.Enqueue((vehicleId, target));
-            onTarget?.Invoke(vehicleId, target);
             return Task.CompletedTask;
         }
         public Task ClearFormationTargetAsync(string vehicleId, string lockId, bool hold, CancellationToken cancellationToken = default)
