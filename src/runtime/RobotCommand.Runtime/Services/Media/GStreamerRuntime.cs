@@ -5,7 +5,7 @@ using RobotCommand.Services;
 
 namespace RobotCommand.Services.Media;
 
-public sealed class GStreamerRuntime : IGStreamerRuntime, IDisposable
+public sealed partial class GStreamerRuntime : IGStreamerRuntime, IDisposable
 {
     private static readonly string[] CorePlugins =
     [
@@ -46,6 +46,7 @@ public sealed class GStreamerRuntime : IGStreamerRuntime, IDisposable
         bool force = false,
         CancellationToken cancellationToken = default)
     {
+        var inspectionStarted = Stopwatch.GetTimestamp();
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -72,7 +73,13 @@ public sealed class GStreamerRuntime : IGStreamerRuntime, IDisposable
             }
 
             var environment = BuildEnvironment();
+            var versionStarted = Stopwatch.GetTimestamp();
             var versionResult = await RunAsync(executables.Launch, ["--version"], environment, cancellationToken);
+            var versionElapsed = Stopwatch.GetElapsedTime(versionStarted);
+            if (versionResult.ExitCode < 0)
+            {
+                LogVersionCheckTimeout(versionElapsed.TotalMilliseconds);
+            }
             if (versionResult.ExitCode != 0)
             {
                 Diagnostics = new GStreamerRuntimeDiagnostics(
@@ -97,6 +104,10 @@ public sealed class GStreamerRuntime : IGStreamerRuntime, IDisposable
                 if (result.ExitCode == 0)
                 {
                     available.Add(plugin);
+                }
+                else if (result.ExitCode < 0)
+                {
+                    LogPluginInspectionTimeout(plugin);
                 }
             }
 
@@ -142,6 +153,10 @@ public sealed class GStreamerRuntime : IGStreamerRuntime, IDisposable
                 [],
                 available.OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray(),
                 capabilities);
+            LogRuntimeInspectionCompleted(
+                Stopwatch.GetElapsedTime(inspectionStarted).TotalMilliseconds,
+                available.Count,
+                pluginsToInspect.Length);
             return Diagnostics;
         }
         catch (OperationCanceledException)
@@ -276,6 +291,15 @@ public sealed class GStreamerRuntime : IGStreamerRuntime, IDisposable
     private static string FirstNonEmpty(params string?[] values)
         => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim()
            ?? "Unknown GStreamer runtime error.";
+
+    [LoggerMessage(LogLevel.Warning, "GStreamer version check timed out after {ElapsedMs} ms")]
+    private partial void LogVersionCheckTimeout(double elapsedMs);
+
+    [LoggerMessage(LogLevel.Warning, "GStreamer plugin inspection timed out for {Plugin}")]
+    private partial void LogPluginInspectionTimeout(string plugin);
+
+    [LoggerMessage(LogLevel.Information, "GStreamer runtime inspection completed in {ElapsedMs} ms; {AvailablePluginCount}/{PluginCount} plugins available")]
+    private partial void LogRuntimeInspectionCompleted(double elapsedMs, int availablePluginCount, int pluginCount);
 
     public void Dispose() => _gate.Dispose();
 

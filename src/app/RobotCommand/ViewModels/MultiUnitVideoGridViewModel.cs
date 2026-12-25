@@ -81,6 +81,10 @@ public sealed class MultiUnitVideoGridViewModel : ObservableObject, IDisposable
     public ICommand SwapTileCommand { get; }
     internal void FocusTile(MultiUnitVideoTileViewModel tile) => Focus(tile);
 
+    internal CameraSourceRecord? FindCurrentCameraSource(CameraSourceRecord camera)
+        => _cameraSources.Items.FirstOrDefault(item =>
+            item.ConnectionId == camera.ConnectionId && item.CameraSourceId == camera.CameraSourceId);
+
     public MultiUnitVideoTileViewModel? FocusedTile
     {
         get => _focusedTile;
@@ -383,6 +387,21 @@ public sealed class MultiUnitVideoTileViewModel : ObservableObject, IDisposable
             }
 
             _connections.TryGetDefinition(camera.ConnectionId, out var definition);
+            if (definition?.Mode == ConnectionMode.Media && camera.State != AvailabilityState.Online)
+            {
+                await _connections.ConnectAsync(
+                    camera.ConnectionId,
+                    ConnectionCredentials.Empty,
+                    cancellationToken);
+                var currentSource = _owner.FindCurrentCameraSource(camera);
+                if (currentSource?.State is AvailabilityState.Offline or AvailabilityState.Faulted)
+                {
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(currentSource.Message)
+                        ? "The RTSP source did not respond to its connection probe."
+                        : currentSource.Message);
+                }
+            }
+
             var requested = definition?.Mode == ConnectionMode.Media
                 ? new[] { VideoProtocolPreference.Rtsp }
                 : _protocolPolicy.BuildPlan(definition, VideoProtocolPreference.Automatic,

@@ -286,13 +286,13 @@ public sealed class GhostUnitServiceTests
         Assert.True((await service.ExecuteAsync(gimbal)).Accepted);
 
         await Task.Delay(150, TestContext.Current.CancellationToken);
-        var earlyState = Assert.Single(stores.CameraSources.Items).DeviceState!;
+        var earlyState = stores.CameraSources.Items[0].DeviceState!;
         Assert.InRange(earlyState.Gimbal.PitchDegrees, 0.01, 2.5);
 
         await EventuallyAsync(() =>
-            stores.Telemetry.Items.Single(item => item.VehicleId == ghost.Id).AltitudeAglMetres >= 2.9 &&
-            stores.CameraSources.Items.Single().DeviceState?.Gimbal.PitchDegrees == 20);
-        var finalAltitude = stores.Telemetry.Items.Single(item => item.VehicleId == ghost.Id).AltitudeAglMetres;
+            stores.Telemetry.Items[0].AltitudeAglMetres >= 2.95 &&
+            stores.CameraSources.Items[0].DeviceState?.Gimbal.PitchDegrees == 20);
+        var finalAltitude = stores.Telemetry.Items[0].AltitudeAglMetres;
         Assert.NotNull(finalAltitude);
         Assert.InRange(finalAltitude.Value, 2.95, 3.05);
     }

@@ -32,6 +32,32 @@ public sealed class CameraStreamPlaybackSurfaceTests
         Assert.True(pendingFeedback > openMethod);
         Assert.True(streamGate > pendingFeedback);
         Assert.Contains("PlaybackSummary = \"Camera stream failed\"", viewModel);
+        Assert.Contains("PlaybackSummary = \"Stream unavailable\"", viewModel);
+        Assert.Contains("_openFailureDetail = failure", viewModel);
+        Assert.Contains("PlaybackDetail = failure", viewModel);
+        Assert.Contains("await _connections.ConnectAsync(", viewModel);
+    }
+
+    [Fact]
+    public void MediaGridTile_ConnectsAnOfflineMediaSourceBeforeOpeningItsStream()
+    {
+        var root = FindRepositoryRoot();
+        var viewModel = File.ReadAllText(Path.Combine(
+            root, "src", "app", "RobotCommand", "ViewModels", "MultiUnitVideoGridViewModel.cs"));
+
+        Assert.Contains("definition?.Mode == ConnectionMode.Media && camera.State != AvailabilityState.Online", viewModel);
+        Assert.Contains("await _connections.ConnectAsync(", viewModel);
+    }
+
+    [Fact]
+    public void CameraStoreUpdates_AreDispatchedToTheUiThread()
+    {
+        var root = FindRepositoryRoot();
+        var viewModel = File.ReadAllText(Path.Combine(
+            root, "src", "app", "RobotCommand", "ViewModels", "CameraPanelViewModel.cs"));
+
+        Assert.Contains("private void OnDataChanged(object? sender, NotifyCollectionChangedEventArgs e)", viewModel);
+        Assert.Contains("=> _ = _uiDispatcher.InvokeAsync(Refresh);", viewModel);
     }
 
     private static string FindRepositoryRoot()

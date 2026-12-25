@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using RobotCommand.Core;
 using RobotCommand.Models;
 using RobotCommand.Services.Behaviours;
 using RobotCommand.Services.Terrain;
@@ -298,7 +299,9 @@ public sealed class AppConfiguration
                     config.VerticalDistanceUnit,
                     config.AreaUnit,
                     config.SpeedUnit,
-                    config.TemperatureUnit)
+                    config.TemperatureUnit),
+                FormationGovernor = FormationGovernorSettings.Normalize(config.FormationGovernor),
+                BatteryConfigurations = config.BatteryConfigurations
             },
             Connections = profiles,
             RefreshSeconds = refreshSeconds,
@@ -470,6 +473,29 @@ public sealed class AppConfiguration
                 ?? config.BrightModeEnabled;
             config.Language = ReadString(ui, "language") ?? config.Language;
             config.OperateInspectorWidth = ReadDouble(ui, "operateInspectorWidth") ?? config.OperateInspectorWidth;
+            if (ui.TryGetProperty("formationGovernor", out var governor) && governor.ValueKind == JsonValueKind.Object)
+            {
+                config.FormationGovernor = FormationGovernorSettings.Normalize(new(
+                    ReadDouble(governor, "maximumTeamSpeedMetresPerSecond") ?? config.FormationGovernor.MaximumTeamSpeedMetresPerSecond,
+                    ReadDouble(governor, "maximumMemberCorrectionSpeedMetresPerSecond") ?? config.FormationGovernor.MaximumMemberCorrectionSpeedMetresPerSecond,
+                    ReadDouble(governor, "slowdownErrorMetres") ?? config.FormationGovernor.SlowdownErrorMetres,
+                    ReadDouble(governor, "pauseErrorMetres") ?? config.FormationGovernor.PauseErrorMetres));
+            }
+            if (ui.TryGetProperty("batteryConfigurations", out var batteryConfigurations) && batteryConfigurations.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var item in batteryConfigurations.EnumerateObject())
+                {
+                    if (item.Value.ValueKind != JsonValueKind.Object) continue;
+                    var cellCount = ReadPositiveInteger(item.Value, "cellCount");
+                    var low = ReadDouble(item.Value, "lowVoltagePerCell");
+                    var critical = ReadDouble(item.Value, "criticalVoltagePerCell");
+                    if (cellCount is { } cells && low is { } lowVoltage && critical is { } criticalVoltage)
+                    {
+                        var configuration = new UnitBatteryConfiguration(cells, lowVoltage, criticalVoltage);
+                        if (configuration.IsValid) config.BatteryConfigurations[item.Name] = configuration;
+                    }
+                }
+            }
             if (ui.TryGetProperty("units", out var units) && units.ValueKind == JsonValueKind.Object)
             {
                 config.HorizontalDistanceUnit = ReadEnum(units, "horizontalDistance", config.HorizontalDistanceUnit);
@@ -971,6 +997,10 @@ public sealed class AppConfiguration
         public SpeedUnit SpeedUnit { get; set; } = SpeedUnit.MetersPerSecond;
 
         public TemperatureUnit TemperatureUnit { get; set; } = TemperatureUnit.Celsius;
+
+        public FormationGovernorSettings FormationGovernor { get; set; } = FormationGovernorSettings.Defaults;
+
+        public Dictionary<string, UnitBatteryConfiguration> BatteryConfigurations { get; } = new(StringComparer.Ordinal);
 
         public List<ConnectionProfile> Connections { get; } = [];
 

@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows.Input;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using RobotCommand.Core;
 using RobotCommand.Infrastructure;
 using RobotCommand.Localization;
@@ -16,7 +19,7 @@ using RobotCommand.State;
 
 namespace RobotCommand.ViewModels;
 
-public sealed class CameraPanelViewModel : ObservableObject, IDisposable
+public sealed partial class CameraPanelViewModel : ObservableObject, IDisposable
 {
     private readonly SemaphoreSlim _streamGate = new(1, 1);
     private readonly ISelectionService _selection;
@@ -44,6 +47,7 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
     private readonly IUnitRoutingWorkflow? _routing;
     private readonly SwitchableVideoFrameSource _frameSource = new();
     private readonly IGhostCameraStreamProvider? _ghostStreams;
+    private readonly ILogger<CameraPanelViewModel> _logger;
     private readonly AsyncRelayCommand _openStreamCommand;
     private readonly AsyncRelayCommand _closeStreamCommand;
     private readonly AsyncRelayCommand _startTestPatternCommand;
@@ -86,6 +90,7 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
     private int _fallbackScheduled;
     private bool _automaticFallback;
     private bool _closingStream;
+    private string? _openFailureDetail;
     private double _timelinePosition = 1;
     private string _localRecordingStatus = LocalVideoRecorderStatus.Stopped.Summary;
     private string _localRecordingDetail = LocalVideoRecorderStatus.Stopped.Detail;
@@ -96,6 +101,10 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
     private string _evidenceStatus = "No evidence captured in this session.";
     private string _cameraDefinitionSummary = string.Empty;
     private bool _hasCameraDefinition;
+    private long _frameUiWindowStarted = Stopwatch.GetTimestamp();
+    private long _frameUiWindowCallbacks;
+    private long _frameUiWindowQueueDelayTicks;
+    private long _frameUiWindowMaxQueueDelayTicks;
 
     public CameraPanelViewModel(
         ISelectionService selection,
@@ -122,7 +131,8 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
         IEntityStore<string, MavlinkCameraDefinitionRecord>? cameraDefinitions = null,
         IUnitAssociationWorkflow? unitAssociations = null,
         IUnitRoutingWorkflow? routing = null,
-        IGhostCameraStreamProvider? ghostStreams = null)
+        IGhostCameraStreamProvider? ghostStreams = null,
+        ILogger<CameraPanelViewModel>? logger = null)
     {
         _selection = selection;
         _vehicles = vehicles;
@@ -148,6 +158,7 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
         _unitAssociations = unitAssociations;
         _routing = routing;
         _ghostStreams = ghostStreams;
+        _logger = logger ?? NullLogger<CameraPanelViewModel>.Instance;
         if (_localization is not null)
         {
             _localization.PropertyChanged += OnLocalizationChanged;
@@ -558,7 +569,8 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
     internal static bool ShouldCloseStreamForSelection(string activeUnitId, IReadOnlyList<string> selectedUnitIds)
         => selectedUnitIds.Count != 1 || !string.Equals(activeUnitId, selectedUnitIds[0], StringComparison.Ordinal);
 
-    private void OnDataChanged(object? sender, NotifyCollectionChangedEventArgs e) => Refresh();
+    private void OnDataChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        => _ = _uiDispatcher.InvokeAsync(Refresh);
 
     private void OnMediaWorkflowChanged(object? sender, EventArgs e)
         => _ = _uiDispatcher.InvokeAsync(RefreshPresentation);
@@ -633,10 +645,33 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
 
     private void OnNativeFrameAvailable(object? sender, EventArgs e)
     {
+        var queuedAt = Stopwatch.GetTimestamp();
         _ = _uiDispatcher.InvokeAsync(() =>
         {
+            var dispatchDelayTicks = Stopwatch.GetTimestamp() - queuedAt;
+            _frameUiWindowCallbacks++;
+            _frameUiWindowQueueDelayTicks += dispatchDelayTicks;
+            _frameUiWindowMaxQueueDelayTicks = Math.Max(_frameUiWindowMaxQueueDelayTicks, dispatchDelayTicks);
             ApplyNativeStatus();
             _captureDisplayedFrameCommand.RaiseCanExecuteChanged();
+
+            var elapsed = Stopwatch.GetElapsedTime(_frameUiWindowStarted);
+            if (elapsed < TimeSpan.FromSeconds(5))
+            {
+                return;
+            }
+
+            var latest = _frameSource.LatestInfo;
+            LogVideoUiHandoff(
+                _frameUiWindowCallbacks / elapsed.TotalSeconds,
+                _frameUiWindowCallbacks,
+                _frameUiWindowCallbacks == 0 ? 0 : _frameUiWindowQueueDelayTicks * 1000d / Stopwatch.Frequency / _frameUiWindowCallbacks,
+                _frameUiWindowMaxQueueDelayTicks * 1000d / Stopwatch.Frequency,
+                latest?.Sequence ?? 0);
+            _frameUiWindowStarted = Stopwatch.GetTimestamp();
+            _frameUiWindowCallbacks = 0;
+            _frameUiWindowQueueDelayTicks = 0;
+            _frameUiWindowMaxQueueDelayTicks = 0;
         });
     }
 
@@ -862,6 +897,11 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
         }
 
         ApplyPlaybackStatus();
+        if (_activeStream is null && _openFailureDetail is not null && SelectedCamera is not null)
+        {
+            PlaybackSummary = "Stream unavailable";
+            PlaybackDetail = _openFailureDetail;
+        }
         if (HasSelectedUnit && SelectedCamera is null)
         {
             PlaybackSummary = "No video source is configured for this unit.";
@@ -954,8 +994,16 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
     {
         if (!CanOpenStream())
         {
+            var reason = GetOpenStreamUnavailableReason();
+            LogVideoOpenRejected(reason);
+            _openFailureDetail = reason;
+            await _uiDispatcher.InvokeAsync(RefreshPresentation, cancellationToken);
             return;
         }
+
+        _openFailureDetail = null;
+        var requestedCameraName = SelectedCamera?.Name ?? "selected camera";
+        LogVideoOpenRequested(requestedCameraName, SelectedProtocol);
 
         // Give the operator immediate feedback. Opening the media connection and
         // attaching the native decoder can both take long enough that otherwise
@@ -979,6 +1027,31 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            if (_connections.TryGetDefinition(camera.ConnectionId, out var mediaConnection) &&
+                mediaConnection?.Mode == ConnectionMode.Media)
+            {
+                var currentSource = _cameraSources.Items.FirstOrDefault(item =>
+                    item.ConnectionId == camera.ConnectionId && item.CameraSourceId == camera.CameraSourceId);
+                if (currentSource?.State != AvailabilityState.Online)
+                {
+                    PlaybackSummary = "Checking video connection…";
+                    PlaybackDetail = "Probing the selected RTSP source.";
+                    await _connections.ConnectAsync(
+                        camera.ConnectionId,
+                        ConnectionCredentials.Empty,
+                        cancellationToken);
+
+                    currentSource = _cameraSources.Items.FirstOrDefault(item =>
+                        item.ConnectionId == camera.ConnectionId && item.CameraSourceId == camera.CameraSourceId);
+                    if (currentSource?.State is AvailabilityState.Offline or AvailabilityState.Faulted)
+                    {
+                        throw new InvalidOperationException(string.IsNullOrWhiteSpace(currentSource.Message)
+                            ? "The RTSP source did not respond to its connection probe."
+                            : currentSource.Message);
+                    }
+                }
+            }
+
             await BuildProtocolPlanAsync(camera, cancellationToken);
             _protocolPlanIndex = 0;
             _attemptedNativeProtocols.Clear();
@@ -993,10 +1066,16 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
             _activeStream = null;
             _activeStreamUnitId = null;
             ActiveProtocolText = "No active protocol";
-            PlaybackSummary = "Camera stream failed";
-            PlaybackDetail = GStreamerPipelineArguments.RedactText(ex.Message);
-            FallbackStatus = "Could not open the selected camera.";
-            RefreshPresentation();
+            var detail = GStreamerPipelineArguments.RedactText(ex.Message);
+            LogVideoOpenFailed(ex, requestedCameraName, detail);
+            _openFailureDetail = detail;
+            await _uiDispatcher.InvokeAsync(() =>
+            {
+                FallbackStatus = "Could not open the selected camera.";
+                RefreshPresentation();
+                PlaybackSummary = "Camera stream failed";
+                PlaybackDetail = detail;
+            }, cancellationToken);
         }
         finally
         {
@@ -1086,6 +1165,7 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
 
                 _activeStream = stream;
                 _activeStreamUnitId = GetSelectedVehicle()?.Id;
+                _openFailureDetail = null;
                 ActiveProtocolText = NativeVideoProtocolResolver.DisplayName(nativeProtocol);
                 StreamStatus = FormatStreamStatus(stream);
                 StreamEndpoint = string.IsNullOrWhiteSpace(stream.StreamUrl)
@@ -1117,6 +1197,11 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 lastError = ex;
+                LogVideoProtocolAttemptFailed(
+                    ex,
+                    preference,
+                    camera.Name,
+                    GStreamerPipelineArguments.RedactText(ex.Message));
                 PlaybackSummary = "Stream attempt failed";
                 PlaybackDetail = GStreamerPipelineArguments.RedactText(ex.Message);
                 await CloseActiveStreamCoreAsync(suppressErrors: true, cancellationToken, resetPlan: false);
@@ -1129,9 +1214,17 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
             _protocolPlanIndex++;
         }
 
-        FallbackStatus = $"Protocol plan exhausted. {GStreamerPipelineArguments.RedactText(lastError?.Message ?? "No candidate could be opened.")}";
-        ActiveProtocolText = "No active protocol";
-        RefreshPresentation();
+        var failure = GStreamerPipelineArguments.RedactText(lastError?.Message ?? "No candidate could be opened.");
+        _openFailureDetail = failure;
+        LogVideoProtocolPlanExhausted(camera.Name, SelectedProtocol, failure);
+        await _uiDispatcher.InvokeAsync(() =>
+        {
+            FallbackStatus = $"Protocol plan exhausted. {failure}";
+            ActiveProtocolText = "No active protocol";
+            RefreshPresentation();
+            PlaybackSummary = "Stream unavailable";
+            PlaybackDetail = failure;
+        }, cancellationToken);
     }
 
     private async Task ScheduleFallbackAsync(string? streamId, string reason)
@@ -1295,9 +1388,31 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
     }
 
     private bool CanOpenStream()
-        => HasSelectedUnit && SelectedCamera is not null &&
-           SelectedCamera.State is not (AvailabilityState.Offline or AvailabilityState.Faulted) &&
-           _activeStream is null;
+    {
+        var camera = SelectedCamera;
+        var isMediaConnection = camera is not null &&
+            _connections.TryGetDefinition(camera.ConnectionId, out var definition) &&
+            definition?.Mode == ConnectionMode.Media;
+        return CanOpenCameraStream(HasSelectedUnit, camera, isMediaConnection, _activeStream is not null);
+    }
+
+    internal static bool CanOpenCameraStream(
+        bool hasSelectedUnit,
+        CameraSourceRecord? camera,
+        bool isMediaConnection,
+        bool hasActiveStream)
+        => hasSelectedUnit && camera is not null && !hasActiveStream &&
+           (isMediaConnection || camera.State is not (AvailabilityState.Offline or AvailabilityState.Faulted));
+
+    private string GetOpenStreamUnavailableReason()
+    {
+        if (!HasSelectedUnit) return "Select exactly one unit before opening video.";
+        if (SelectedCamera is null) return "No video source is configured for this unit.";
+        if (SelectedCamera.State is AvailabilityState.Offline or AvailabilityState.Faulted)
+            return "The selected video source is offline or faulted.";
+        if (_activeStream is not null) return "A video stream is already open.";
+        return "The selected video source is not currently available.";
+    }
 
     private bool CanCloseStream() => _activeStream is not null;
 
@@ -1311,6 +1426,7 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
         var session = await _ghostStreams.OpenAsync(camera, cancellationToken);
         _activeStream = session.Stream;
         _activeStreamUnitId = GetSelectedVehicle()?.Id;
+        _openFailureDetail = null;
         _frameSource.SetSource(session.Frames);
         ActiveProtocolText = "Ghost 3D scene";
         StreamEndpoint = "Simulated world scene";
@@ -1822,6 +1938,36 @@ public sealed class CameraPanelViewModel : ObservableObject, IDisposable
     private static bool IsTerminal(CameraStreamRecord stream)
         => stream.State.Contains("Closed", StringComparison.OrdinalIgnoreCase) ||
            stream.State.Contains("Failed", StringComparison.OrdinalIgnoreCase);
+
+    [LoggerMessage(LogLevel.Information, "Video UI handoff: {CallbackRate:0.0} frame callbacks/s applied, {CallbackCount} callbacks, average dispatcher delay {AverageDelayMs:0.00} ms, max {MaxDelayMs:0.00} ms; latest frame {FrameSequence}")]
+    private partial void LogVideoUiHandoff(
+        double callbackRate,
+        long callbackCount,
+        double averageDelayMs,
+        double maxDelayMs,
+        long frameSequence);
+
+    [LoggerMessage(LogLevel.Warning, "Video open request was rejected: {Reason}")]
+    private partial void LogVideoOpenRejected(string reason);
+
+    [LoggerMessage(LogLevel.Information, "Opening video for camera {CameraName} with protocol preference {ProtocolPreference}.")]
+    private partial void LogVideoOpenRequested(string cameraName, VideoProtocolPreference protocolPreference);
+
+    [LoggerMessage(LogLevel.Warning, "Video open failed for camera {CameraName}: {Error}")]
+    private partial void LogVideoOpenFailed(Exception exception, string cameraName, string error);
+
+    [LoggerMessage(LogLevel.Warning, "Video attempt {ProtocolPreference} failed for camera {CameraName}: {Error}")]
+    private partial void LogVideoProtocolAttemptFailed(
+        Exception exception,
+        VideoProtocolPreference protocolPreference,
+        string cameraName,
+        string error);
+
+    [LoggerMessage(LogLevel.Warning, "Video protocol plan exhausted for camera {CameraName} ({ProtocolPreference}): {Error}")]
+    private partial void LogVideoProtocolPlanExhausted(
+        string cameraName,
+        VideoProtocolPreference protocolPreference,
+        string error);
 
     public void Dispose()
     {

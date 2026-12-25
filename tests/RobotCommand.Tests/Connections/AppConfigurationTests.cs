@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RobotCommand.Core;
 using RobotCommand.Models;
 using RobotCommand.Services;
 using Xunit;
@@ -115,6 +116,53 @@ public sealed class AppConfigurationTests
         Assert.NotNull(profile.Mavlink);
         Assert.Equal(MavlinkTransportKind.UdpListener, profile.Mavlink.Transport);
         Assert.Equal(MavlinkAutopilotProfile.Px4, profile.Mavlink.Autopilot);
+    }
+
+    [Fact]
+    public void Load_ReadsOnlyValidBatteryConfigurationsAndKeepsUnitsIsolated()
+    {
+        var directory = CreateTempDirectory();
+        File.WriteAllText(Path.Combine(directory, "appsettings.json"), """
+            {
+              "ui": {
+                "batteryConfigurations": {
+                  "mavlink:dracula:1": { "cellCount": 4, "lowVoltagePerCell": 3.5, "criticalVoltagePerCell": 3.3 },
+                  "mavlink:bat:1": { "cellCount": 4, "lowVoltagePerCell": 3.2, "criticalVoltagePerCell": 3.4 },
+                  "invalid": { "cellCount": 0, "lowVoltagePerCell": 3.5, "criticalVoltagePerCell": 3.3 }
+                }
+              }
+            }
+            """);
+
+        var settings = AppConfiguration.Load(directory).Ui;
+
+        Assert.Single(settings.BatteryConfigurations);
+        Assert.Equal(new UnitBatteryConfiguration(4, 3.5, 3.3), settings.BatteryConfigurations["mavlink:dracula:1"]);
+    }
+
+    [Fact]
+    public async Task ApplicationSettings_PersistsBatteryThresholdsPerUnitAndRejectsInvalidValues()
+    {
+        var directory = CreateTempDirectory();
+        try
+        {
+            var service = new ApplicationSettingsService(
+                AppConfiguration.Load(directory),
+                new ApplicationSettingsPersistence(directory));
+            var configuration = new UnitBatteryConfiguration(6, 3.55, 3.35);
+
+            await service.SetBatteryConfigurationAsync("dracula", configuration, TestContext.Current.CancellationToken);
+
+            Assert.Equal(configuration, service.Current.BatteryConfigurations["dracula"]);
+            Assert.DoesNotContain("bat", service.Current.BatteryConfigurations.Keys);
+            Assert.Equal(configuration, AppConfiguration.Load(directory).Ui.BatteryConfigurations["dracula"]);
+            await Assert.ThrowsAsync<ArgumentException>(() => service.SetBatteryConfigurationAsync(
+                "bat", new UnitBatteryConfiguration(4, 3.3, 3.5), TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
     }
 
     [Fact]

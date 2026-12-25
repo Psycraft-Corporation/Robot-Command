@@ -12,6 +12,30 @@ public enum FormationLockState
 
 public enum FormationLockSeverity { Info, Warning, Blocking }
 
+public enum FormationGovernorState { Cruising, Slowing, Paused, Recovering }
+
+public sealed record FormationGovernorSettings(
+    double MaximumTeamSpeedMetresPerSecond = 10d,
+    double MaximumMemberCorrectionSpeedMetresPerSecond = 3d,
+    double SlowdownErrorMetres = 1.5d,
+    double PauseErrorMetres = 3d)
+{
+    public static FormationGovernorSettings Defaults { get; } = new();
+
+    public static FormationGovernorSettings Normalize(FormationGovernorSettings? value)
+    {
+        value ??= Defaults;
+        var pauseError = Math.Clamp(double.IsFinite(value.PauseErrorMetres) ? value.PauseErrorMetres : Defaults.PauseErrorMetres, 1d, 30d);
+        var slowdownError = Math.Clamp(double.IsFinite(value.SlowdownErrorMetres) ? value.SlowdownErrorMetres : Defaults.SlowdownErrorMetres,
+            0.5d, pauseError - 0.5d);
+        return new(
+            Math.Clamp(double.IsFinite(value.MaximumTeamSpeedMetresPerSecond) ? value.MaximumTeamSpeedMetresPerSecond : Defaults.MaximumTeamSpeedMetresPerSecond, 0.5d, 10d),
+            Math.Clamp(double.IsFinite(value.MaximumMemberCorrectionSpeedMetresPerSecond) ? value.MaximumMemberCorrectionSpeedMetresPerSecond : Defaults.MaximumMemberCorrectionSpeedMetresPerSecond, 0.1d, 10d),
+            slowdownError,
+            pauseError);
+    }
+}
+
 [Flags]
 public enum FormationControlCapabilities
 {
@@ -47,7 +71,12 @@ public sealed record FormationMemberTarget(
     double VelocityUpMetresPerSecond,
     DateTimeOffset CapturedAt,
     long TargetRevision = 0,
-    long PoseRevision = 0);
+    long PoseRevision = 0)
+{
+    public double CorrectionNorthMetresPerSecond { get; init; }
+    public double CorrectionEastMetresPerSecond { get; init; }
+    public double CorrectionUpMetresPerSecond { get; init; }
+}
 
 public sealed record FormationExecutorResult(
     bool Accepted,
@@ -76,7 +105,12 @@ public sealed record FormationLockMemberSnapshot(
     double? TargetNorthOffsetMetres = null,
     double? TargetEastOffsetMetres = null,
     double? TargetUpOffsetMetres = null,
-    bool IsAtTarget = true);
+    bool IsAtTarget = true)
+{
+    public double? TrackingErrorMetres { get; init; }
+    public double? CorrectionSpeedMetresPerSecond { get; init; }
+    public string TrackingState { get; init; } = "On track";
+}
 
 /// <summary>
 /// The Team position is captured at lock time and only moves through explicit
@@ -103,6 +137,12 @@ public sealed record FormationLockSnapshot(
     bool IsConverged = true,
     string? InterruptionCode = null)
 {
+    /// <summary>Identity of the active lock session, when one exists.</summary>
+    public string? LockId { get; init; }
+    public double CurrentSpeedMetresPerSecond { get; init; }
+    public double MaximumSpeedMetresPerSecond { get; init; }
+    public FormationGovernorState GovernorState { get; init; } = FormationGovernorState.Cruising;
+
     public static FormationLockSnapshot Unlocked { get; } = new(
         null, null, FormationLockState.Unlocked, null, null, null, null, null, null,
         [], [], null, DateTimeOffset.UtcNow);

@@ -213,7 +213,7 @@
   <data name="ArduPilotParametersDescription" xml:space="preserve"><value>Профілі параметрів ArduPilot ще не підтримуються. Ця панель призначена для спільної служби параметрів.</value></data>
   <data name="ArduPilotParametersUnavailable" xml:space="preserve"><value>Параметри ArduPilot ще не підтримуються</value></data>
   <data name="ManualControlMappingDescription" xml:space="preserve"><value>Допоміжний режим 2: лівий стік набирає висоту та повертає; правий рухає вперед і праворуч. PX4 та ArduPilot використовують свої шляхи ручного введення MAVLink, а не Offboard. Використовуйте призначені кнопки для черги або виконання операцій апарата.</value></data>
-  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>ОСТАННІ ПОПЕРЕДЖЕННЯ ТА ПОМИЛКИ АВТОПІЛОТА</value></data>
+  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>ОСТАННІ ПОПЕРЕДЖЕННЯ ТА ПОДІЇ БЕЗПЕКИ ТРАНСПОРТНОГО ЗАСОБУ</value></data>
   <data name="ManualControlSelectUnit" xml:space="preserve"><value>Спочатку виберіть юніт Ghost, PX4 або ArduPilot MAVLink у панелі юнітів.</value></data>
   <data name="InspectorOperations" xml:space="preserve"><value>Операції</value></data>
   <data name="MapFitAll" xml:space="preserve"><value>Показати все</value></data>
@@ -342,6 +342,8 @@
   <data name="FormationHold" xml:space="preserve"><value>Утримувати формацію</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>Позиція команди</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>Перемістити формацію</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>Заблокуйте формацію команди, щоб перемістити її.</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>Немає доступних формацій.</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>Змінити висоту формації</value></data>
   <data name="FormationLatitude" xml:space="preserve"><value>Широта</value></data>
   <data name="FormationLongitude" xml:space="preserve"><value>Довгота</value></data>
@@ -567,6 +569,8 @@
   <data name="UnitAltitudeNotReported" xml:space="preserve"><value>Висоту не повідомлено</value></data>
   <data name="UnitBatteryNotReported" xml:space="preserve"><value>Цей апарат не повідомив відсоток заряду.</value></data>
   <data name="UnitBatteryTooltip" xml:space="preserve"><value>Акумулятор {0}.{1} Джерело: авторитетна діагностика апарата.</value></data>
+  <data name="BatteryUnknown" xml:space="preserve"><value>Стан акумулятора невідомий</value></data><data name="BatteryStateUnknown" xml:space="preserve"><value>Невідомо</value></data><data name="BatteryStateUnverified" xml:space="preserve"><value>Не перевірено</value></data><data name="BatteryStateHealthy" xml:space="preserve"><value>Справний</value></data><data name="BatteryStateLow" xml:space="preserve"><value>Низький заряд</value></data><data name="BatteryStateCritical" xml:space="preserve"><value>Критичний</value></data><data name="BatteryStateFaulted" xml:space="preserve"><value>Помилка</value></data><data name="BatteryStateStale" xml:space="preserve"><value>Застарілі дані</value></data>
+  <data name="BatteryConfigurationTitle" xml:space="preserve"><value>Пороги напруги акумулятора</value></data><data name="BatteryCellCount" xml:space="preserve"><value>Кількість елементів</value></data><data name="BatteryLowVoltagePerCell" xml:space="preserve"><value>Низька напруга, В/елемент</value></data><data name="BatteryCriticalVoltagePerCell" xml:space="preserve"><value>Критична напруга, В/елемент</value></data><data name="BatteryConfigurationSave" xml:space="preserve"><value>Зберегти пороги</value></data><data name="BatteryConfigurationClear" xml:space="preserve"><value>Очистити</value></data><data name="BatteryConfigurationInvalid" xml:space="preserve"><value>Введіть правильну кількість елементів і пороги. Критичний поріг має бути нижчим за низький.</value></data><data name="BatteryConfigurationSaved" xml:space="preserve"><value>Пороги акумулятора збережено.</value></data><data name="BatteryConfigurationCleared" xml:space="preserve"><value>Пороги акумулятора очищено.</value></data>
   <data name="UnitBatteryTooltipShort" xml:space="preserve"><value>Акумулятор {0}.</value></data>
   <data name="UnitSignalNotReported" xml:space="preserve"><value>Метрики сигналу з’єднання не повідомлено.</value></data>
   <data name="UnitSignalQuality" xml:space="preserve"><value>Якість сигналу з’єднання.</value></data>
@@ -659,4 +663,28 @@
   <data name="FlightMissionExecutionPostLandingDecision" xml:space="preserve"><value>Місію завершено посадкою; виберіть «Зберегти», «Видалити» або «Продовжити».</value></data>
   <data name="FlightMissionNoCameraActions" xml:space="preserve"><value>Дії камери не додано.</value></data>
   <data name="FlightMissionCameraActionsConfigured" xml:space="preserve"><value>Налаштовано дій камери: {0}.</value></data>
+  <data name="HoldAll" xml:space="preserve"><value>Утримати всі</value></data>
+  <data name="ConfirmHoldAll" xml:space="preserve"><value>Підтвердити утримання всіх ({0})</value></data>
+  <data name="HoldAllNoConnectedUnits" xml:space="preserve"><value>Немає підключених апаратів для утримання.</value></data>
+  <data name="HoldAllNoResult" xml:space="preserve"><value>Результат виконання не отримано.</value></data>
+  <data name="HoldAllResultSummary" xml:space="preserve"><value>Утримання прийнято {0} із {1} апаратів</value></data>
+  <data name="HoldAllAccepted" xml:space="preserve"><value>Прийнято</value></data>
+  <data name="HoldAllRejected" xml:space="preserve"><value>Відхилено</value></data>
+  <data name="HoldAllSending" xml:space="preserve"><value>Надсилання утримання...</value></data>
+  <data name="HoldAllSendingSummary" xml:space="preserve"><value>Надсилання утримання {0} апаратам...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>Повернути всі додому</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>Підтвердити {0} ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>Немає підключених апаратів.</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>Результат виконання не отримано.</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{0} прийнято {1} із {2} апаратів</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>Прийнято</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>Відхилено</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>Надсилання {0}...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>Надсилання {0} {1} апаратам...</value></data>
+  <data name="SettingsFormationGovernor" xml:space="preserve"><value>Регулятор строю</value></data>
+  <data name="SettingsFormationGovernorDescription" xml:space="preserve"><value>Адаптивне керування темпом для команд із різною швидкістю апаратів. Зміни застосовуються з наступного маневру.</value></data>
+  <data name="SettingsFormationGovernorMaximumSpeed" xml:space="preserve"><value>Максимальна швидкість команди (м/с)</value></data>
+  <data name="SettingsFormationGovernorCorrectionSpeed" xml:space="preserve"><value>Максимальна корекція апарата (м/с)</value></data>
+  <data name="SettingsFormationGovernorSlowdownError" xml:space="preserve"><value>Початок уповільнення за похибки (м)</value></data>
+  <data name="SettingsFormationGovernorPauseError" xml:space="preserve"><value>Пауза за похибки відстеження (м)</value></data>
 </root>

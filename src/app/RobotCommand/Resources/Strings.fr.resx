@@ -309,7 +309,7 @@
   <data name="ArduPilotParametersDescription" xml:space="preserve"><value>Les profils de paramètres ArduPilot ne sont pas encore pris en charge. Ce panneau est réservé au service de paramètres partagé.</value></data>
   <data name="ArduPilotParametersUnavailable" xml:space="preserve"><value>Paramètres ArduPilot non pris en charge</value></data>
   <data name="ManualControlMappingDescription" xml:space="preserve"><value>Associez les axes et les boutons de sécurité du contrôleur sélectionné.</value></data>
-  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>AVERTISSEMENTS ET ERREURS RÉCENTS DU PILOTE</value></data>
+  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>AVERTISSEMENTS ET ÉVÉNEMENTS DE SÉCURITÉ RÉCENTS DU VÉHICULE</value></data>
   <data name="ManualControlSelectUnit" xml:space="preserve"><value>Sélectionnez une unité Ghost, PX4 ou ArduPilot MAVLink dans le panneau Unités.</value></data>
   <data name="InspectorOperations" xml:space="preserve"><value>Op&#233;rations</value></data>
   <data name="MapFitAll" xml:space="preserve"><value>Tout afficher</value></data>
@@ -482,6 +482,8 @@
   <data name="FormationHold" xml:space="preserve"><value>Maintenir la formation</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>Position de l&apos;Ã©quipe</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>DÃ©placer la formation</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>Verrouillez la formation d’équipe pour utiliser le déplacement d’équipe.</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>Aucune formation n’est disponible.</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>Changer l&apos;altitude de formation</value></data>
   <data name="FormationLatitude" xml:space="preserve"><value>Latitude</value></data>
   <data name="FormationLongitude" xml:space="preserve"><value>Longitude</value></data>
@@ -560,6 +562,8 @@
   <data name="UnitAltitudeNotReported" xml:space="preserve"><value>Altitude non signalée</value></data>
   <data name="UnitBatteryNotReported" xml:space="preserve"><value>Le pourcentage de batterie n’a pas été signalé.</value></data>
   <data name="UnitBatteryTooltip" xml:space="preserve"><value>Batterie {0}.{1} Source : diagnostics du véhicule.</value></data>
+  <data name="BatteryUnknown" xml:space="preserve"><value>Batterie inconnue</value></data><data name="BatteryStateUnknown" xml:space="preserve"><value>Inconnu</value></data><data name="BatteryStateUnverified" xml:space="preserve"><value>Non vérifié</value></data><data name="BatteryStateHealthy" xml:space="preserve"><value>Sain</value></data><data name="BatteryStateLow" xml:space="preserve"><value>Faible</value></data><data name="BatteryStateCritical" xml:space="preserve"><value>Critique</value></data><data name="BatteryStateFaulted" xml:space="preserve"><value>Défaillance</value></data><data name="BatteryStateStale" xml:space="preserve"><value>Périmé</value></data>
+  <data name="BatteryConfigurationTitle" xml:space="preserve"><value>Seuils de tension de la batterie</value></data><data name="BatteryCellCount" xml:space="preserve"><value>Éléments</value></data><data name="BatteryLowVoltagePerCell" xml:space="preserve"><value>Bas V/élément</value></data><data name="BatteryCriticalVoltagePerCell" xml:space="preserve"><value>Critique V/élément</value></data><data name="BatteryConfigurationSave" xml:space="preserve"><value>Enregistrer les seuils</value></data><data name="BatteryConfigurationClear" xml:space="preserve"><value>Effacer</value></data><data name="BatteryConfigurationInvalid" xml:space="preserve"><value>Saisissez des seuils valides; le seuil critique doit être inférieur au seuil bas.</value></data><data name="BatteryConfigurationSaved" xml:space="preserve"><value>Seuils enregistrés.</value></data><data name="BatteryConfigurationCleared" xml:space="preserve"><value>Seuils effacés.</value></data>
   <data name="UnitBatteryTooltipShort" xml:space="preserve"><value>Batterie {0}.</value></data>
   <data name="UnitSignalNotReported" xml:space="preserve"><value>Aucune mesure de signal n’a été signalée.</value></data>
   <data name="UnitSignalQuality" xml:space="preserve"><value>Qualité du signal de connexion.</value></data>
@@ -652,4 +656,28 @@
   <data name="FlightMissionExecutionPostLandingDecision" xml:space="preserve"><value>Mission atterrie ; choisissez Conserver, Supprimer ou Reprendre.</value></data>
   <data name="FlightMissionNoCameraActions" xml:space="preserve"><value>Aucune action cam&#233;ra ajout&#233;e.</value></data>
   <data name="FlightMissionCameraActionsConfigured" xml:space="preserve"><value>{0} actions cam&#233;ra configur&#233;es.</value></data>
+  <data name="HoldAll" xml:space="preserve"><value>Tout mettre en maintien</value></data>
+  <data name="ConfirmHoldAll" xml:space="preserve"><value>Confirmer le maintien général ({0})</value></data>
+  <data name="HoldAllNoConnectedUnits" xml:space="preserve"><value>Aucun appareil connecté à mettre en maintien.</value></data>
+  <data name="HoldAllNoResult" xml:space="preserve"><value>Aucun résultat d&apos;exécution reçu.</value></data>
+  <data name="HoldAllResultSummary" xml:space="preserve"><value>Maintien accepté par {0} appareil(s) sur {1}</value></data>
+  <data name="HoldAllAccepted" xml:space="preserve"><value>Accepté</value></data>
+  <data name="HoldAllRejected" xml:space="preserve"><value>Refusé</value></data>
+  <data name="HoldAllSending" xml:space="preserve"><value>Envoi du maintien...</value></data>
+  <data name="HoldAllSendingSummary" xml:space="preserve"><value>Envoi du maintien à {0} appareil(s)...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>Retour maison global</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>Confirmer {0} ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>Aucun appareil connecté.</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>Aucun résultat d'exécution reçu.</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{0} accepté par {1} appareil(s) sur {2}</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>Accepté</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>Refusé</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>Envoi de {0}...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>Envoi de {0} à {1} appareil(s)...</value></data>
+  <data name="SettingsFormationGovernor" xml:space="preserve"><value>Régulateur de formation</value></data>
+  <data name="SettingsFormationGovernorDescription" xml:space="preserve"><value>Cadencement adaptatif pour les équipes de véhicules aux vitesses différentes. Les changements s’appliquent à la prochaine manœuvre.</value></data>
+  <data name="SettingsFormationGovernorMaximumSpeed" xml:space="preserve"><value>Vitesse maximale de l’équipe (m/s)</value></data>
+  <data name="SettingsFormationGovernorCorrectionSpeed" xml:space="preserve"><value>Correction maximale par appareil (m/s)</value></data>
+  <data name="SettingsFormationGovernorSlowdownError" xml:space="preserve"><value>Début du ralentissement à l’erreur (m)</value></data>
+  <data name="SettingsFormationGovernorPauseError" xml:space="preserve"><value>Pause à l’erreur de suivi (m)</value></data>
 </root>

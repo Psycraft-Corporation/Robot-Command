@@ -7,6 +7,31 @@ namespace RobotCommand.Tests;
 public sealed class NativeVideoSurfaceTests
 {
     [Fact]
+    public void FrameRateCounter_CalculatesRateFromFrameTimestamps()
+    {
+        var counter = new VideoFrameRateCounter();
+        var start = DateTimeOffset.UnixEpoch;
+
+        Assert.Null(counter.Add(1, start));
+        Assert.Equal(30d, counter.Add(31, start.AddSeconds(1))!.Value, 6);
+        Assert.Equal(30d, counter.Add(61, start.AddSeconds(2))!.Value, 6);
+    }
+
+    [Fact]
+    public void FrameRateCounter_ResetsForANewStream()
+    {
+        var counter = new VideoFrameRateCounter();
+        var start = DateTimeOffset.UnixEpoch;
+        counter.Add(1, start);
+        counter.Add(2, start.AddMilliseconds(50));
+
+        counter.Reset();
+
+        Assert.Null(counter.FramesPerSecond);
+        Assert.Null(counter.Add(1, start.AddMinutes(1)));
+    }
+
+    [Fact]
     public void FullWidthDestination_PreservesWholeFrameAndAspectRatioWhenTallerThanViewport()
     {
         var viewport = new Size(800, 300);

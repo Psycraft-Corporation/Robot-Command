@@ -21,6 +21,7 @@ public sealed class MavlinkConnectionProvider : IConnectionProvider
     private readonly ILoggerFactory _loggerFactory;
     private readonly ISerialDeviceDiscovery _serialDevices;
     private readonly ISerialByteTransportFactory _serialTransports;
+    private readonly IApplicationSettingsService? _applicationSettings;
 
     public MavlinkConnectionProvider(
         IMavlinkCodec codec,
@@ -32,7 +33,8 @@ public sealed class MavlinkConnectionProvider : IConnectionProvider
         IUiDispatcher dispatcher,
         ILoggerFactory loggerFactory,
         ISerialDeviceDiscovery serialDevices,
-        ISerialByteTransportFactory serialTransports)
+        ISerialByteTransportFactory serialTransports,
+        IApplicationSettingsService? applicationSettings = null)
     {
         _codec = codec;
         _adapters = adapters.ToArray();
@@ -44,6 +46,7 @@ public sealed class MavlinkConnectionProvider : IConnectionProvider
         _loggerFactory = loggerFactory;
         _serialDevices = serialDevices;
         _serialTransports = serialTransports;
+        _applicationSettings = applicationSettings;
     }
 
     public bool Supports(ConnectionMode mode) => mode == ConnectionMode.Mavlink;
@@ -82,7 +85,8 @@ public sealed class MavlinkConnectionProvider : IConnectionProvider
             _registry,
             _loggerFactory.CreateLogger<MavlinkConnection>(),
             bootstrapRoute: bootstrapRoute,
-            cameraDefinitions: _cameraDefinitions);
+            cameraDefinitions: _cameraDefinitions,
+            batteryConfigurationForUnit: unitId => _applicationSettings?.Current.BatteryConfigurations.TryGetValue(unitId, out var config) == true ? config : null);
         _registry.Register(connection);
         return connection;
     }

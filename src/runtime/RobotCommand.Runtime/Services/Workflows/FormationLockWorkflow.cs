@@ -220,7 +220,12 @@ public sealed class Px4FormationLockExecutor : IFormationLockExecutor
         var eastDelta = (target.LongitudeDegrees - reference.MemberLongitude) * Math.PI / 180d * EarthRadiusMetres * Math.Cos(reference.MemberLatitude * Math.PI / 180d);
         var upDelta = target.AltitudeAglMetres - reference.MemberAltitudeAgl;
         return new((float)(reference.North + northDelta), (float)(reference.East + eastDelta), (float)(reference.Down - upDelta),
-            (float)target.VelocityNorthMetresPerSecond, (float)target.VelocityEastMetresPerSecond, (float)-target.VelocityUpMetresPerSecond);
+            (float)target.VelocityNorthMetresPerSecond, (float)target.VelocityEastMetresPerSecond, (float)-target.VelocityUpMetresPerSecond)
+        {
+            CorrectionNorthMetresPerSecond = (float)target.CorrectionNorthMetresPerSecond,
+            CorrectionEastMetresPerSecond = (float)target.CorrectionEastMetresPerSecond,
+            CorrectionDownMetresPerSecond = (float)-target.CorrectionUpMetresPerSecond
+        };
     }
 
     private sealed record Px4FormationReference(
@@ -373,7 +378,12 @@ public sealed class ArduPilotFormationLockExecutor : IFormationLockExecutor
             target.AltitudeAglMetres,
             (float)target.VelocityNorthMetresPerSecond,
             (float)target.VelocityEastMetresPerSecond,
-            (float)-target.VelocityUpMetresPerSecond);
+            (float)-target.VelocityUpMetresPerSecond)
+        {
+            CorrectionNorthMetresPerSecond = (float)target.CorrectionNorthMetresPerSecond,
+            CorrectionEastMetresPerSecond = (float)target.CorrectionEastMetresPerSecond,
+            CorrectionDownMetresPerSecond = (float)-target.CorrectionUpMetresPerSecond
+        };
 }
 
 /// <summary>
@@ -413,6 +423,7 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
     private readonly IReadOnlyList<IFormationLockExecutor> _executors;
     private readonly ILogger<FormationLockWorkflow>? _logger;
     private readonly FormationAssignmentFreezeRegistry? _assignmentFreezeRegistry;
+    private readonly IApplicationSettingsService? _settings;
     private readonly CancellationTokenSource _shutdown = new();
     // Serialize target capture and dispatch. Operator actions can arrive while
     // the 60 Hz controller is awaiting a backend, and an older batch must not
@@ -433,7 +444,8 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         ReviewedOperationWorkflow reviewed,
         IEnumerable<IFormationLockExecutor> executors,
         ILogger<FormationLockWorkflow>? logger = null,
-        FormationAssignmentFreezeRegistry? assignmentFreezeRegistry = null)
+        FormationAssignmentFreezeRegistry? assignmentFreezeRegistry = null,
+        IApplicationSettingsService? settings = null)
     {
         _teams = teams;
         _units = units;
@@ -442,6 +454,7 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         _executors = executors.ToArray();
         _logger = logger;
         _assignmentFreezeRegistry = assignmentFreezeRegistry;
+        _settings = settings;
         _teams.Changed += OnTeamsChanged;
         _units.Changed += OnUnitsChanged;
     }
@@ -803,6 +816,7 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
                     FormationState? state;
                     bool changed;
                     bool isMoving;
+                    bool refreshPausedCorrections = false;
                     string? maneuverFailure = null;
                     lock (_gate)
                     {
@@ -812,7 +826,21 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
                         // the controller is advancing position, rotation, and
                         // scale. Mutate one coherent transform sample so a
                         // target batch can never combine old and new fields.
+                        UpdateGovernor(state, elapsedSeconds);
                         changed = Advance(state, elapsedSeconds);
+                        if (state.GovernorState == FormationGovernorState.Paused &&
+                            DateTimeOffset.UtcNow - state.LastGovernorDispatchAt >= TimeSpan.FromMilliseconds(50))
+                        {
+                            state.LastGovernorDispatchAt = DateTimeOffset.UtcNow;
+                            refreshPausedCorrections = true;
+                        }
+                        if (state.GovernorPausedSince is { } pausedSince &&
+                            DateTimeOffset.UtcNow - pausedSince >= TimeSpan.FromSeconds(3))
+                        {
+                            maneuverFailure = "Formation paused because member separation did not recover within 3 seconds. The entire Team was released to Hold.";
+                            state.InterruptionCode = "FORMATION_GOVERNOR_RECOVERY_TIMEOUT";
+                            state.Findings = [new("FORMATION_GOVERNOR_RECOVERY_TIMEOUT", FormationLockSeverity.Blocking, maneuverFailure)];
+                        }
                         isMoving = IsMoving(state);
                         // IsMoving deliberately has a small presentation
                         // deadband. Do not use it to decide whether the
@@ -861,7 +889,7 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
                     // member target. This keeps the status snapshot honest
                     // and lets telemetry convergence clear Moving without a
                     // new operator command.
-                    if (changed)
+                    if (changed || refreshPausedCorrections)
                     {
                         // Ghost physics owns its own target pursuit, while PX4
                         // receives the moving virtual Team position plus a
@@ -929,7 +957,79 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
-    private static bool Advance(FormationState state, double elapsedSeconds)
+    private void UpdateGovernor(FormationState state, double elapsedSeconds)
+    {
+        var settings = state.GovernorSettings;
+        if (!IsMoving(state) && !state.RequiresConvergence)
+        {
+            state.GovernorSpeed = 0d;
+            state.GovernorDesiredSpeed = settings.MaximumTeamSpeedMetresPerSecond;
+            state.GovernorState = FormationGovernorState.Cruising;
+            state.GovernorPausedSince = null;
+            state.GovernorTrackingError = 0d;
+            return;
+        }
+        var errors = new List<double>(state.Members.Count);
+        foreach (var member in state.Members.Values)
+        {
+            if (!_units.TryGet(member.UnitId, out var unit) || unit?.Telemetry is not { IsStale: false } telemetry ||
+                telemetry.LatitudeDegrees is not { } lat || telemetry.LongitudeDegrees is not { } lon ||
+                telemetry.VelocityNorthMetresPerSecond is not { } vn || telemetry.VelocityEastMetresPerSecond is not { } ve ||
+                !double.IsFinite(lat) || !double.IsFinite(lon) || !double.IsFinite(vn) || !double.IsFinite(ve))
+            {
+                state.GovernorDesiredSpeed = 0d;
+                state.GovernorState = FormationGovernorState.Paused;
+                state.GovernorPausedSince ??= DateTimeOffset.UtcNow;
+                state.GovernorSpeed = Math.Max(0d, state.GovernorSpeed - 3d * elapsedSeconds);
+                return;
+            }
+
+            var offset = TransformOffset(state, member);
+            var targetLat = state.Latitude + offset.North / EarthRadiusMetres * 180d / Math.PI;
+            var targetLon = state.Longitude + offset.East / (EarthRadiusMetres * Math.Cos(state.Latitude * Math.PI / 180d)) * 180d / Math.PI;
+            var north = (targetLat - lat) * Math.PI / 180d * EarthRadiusMetres;
+            var east = (targetLon - lon) * Math.PI / 180d * EarthRadiusMetres * Math.Cos(state.Latitude * Math.PI / 180d);
+            var vertical = telemetry.AltitudeAglMetres is { } altitude
+                ? state.Altitude + offset.Up - altitude
+                : 0d;
+            var positionError = Math.Sqrt(north * north + east * east + vertical * vertical);
+            var transformVelocity = TransformVelocity(state, member, offset);
+            var velocityNorthError = state.VelocityNorth + transformVelocity.North - vn;
+            var velocityEastError = state.VelocityEast + transformVelocity.East - ve;
+            var velocityUpError = state.VelocityUp + transformVelocity.Up - (telemetry.VelocityDownMetresPerSecond is { } down ? -down : 0d);
+            var velocityError = Math.Sqrt(velocityNorthError * velocityNorthError + velocityEastError * velocityEastError + velocityUpError * velocityUpError);
+            // Half a second of velocity mismatch is treated as equivalent
+            // tracking distance, allowing the common pace to respond before
+            // a fast member visibly outruns a slower heterogeneous partner.
+            errors.Add(Math.Sqrt(positionError * positionError + Math.Pow(velocityError * 0.5d, 2)));
+        }
+
+        var worst = errors.DefaultIfEmpty(0d).Max();
+        state.GovernorTrackingError = worst;
+        if (state.GovernorState == FormationGovernorState.Paused && worst >= settings.SlowdownErrorMetres)
+        {
+            state.GovernorDesiredSpeed = 0d;
+            state.GovernorPausedSince ??= DateTimeOffset.UtcNow;
+        }
+        else
+        {
+            var multiplier = worst <= settings.SlowdownErrorMetres ? 1d :
+                Math.Clamp((settings.PauseErrorMetres - worst) / (settings.PauseErrorMetres - settings.SlowdownErrorMetres), 0d, 1d);
+            state.GovernorDesiredSpeed = settings.MaximumTeamSpeedMetresPerSecond * multiplier;
+            if (multiplier <= 0d)
+                state.GovernorPausedSince ??= DateTimeOffset.UtcNow;
+            else
+                state.GovernorPausedSince = null;
+            state.GovernorState = multiplier <= 0d ? FormationGovernorState.Paused :
+                multiplier < 0.999d ? FormationGovernorState.Slowing :
+                state.GovernorSpeed < state.GovernorDesiredSpeed - 0.05d ? FormationGovernorState.Recovering : FormationGovernorState.Cruising;
+        }
+
+        var maxStep = 3d * elapsedSeconds;
+        state.GovernorSpeed += Math.Clamp(state.GovernorDesiredSpeed - state.GovernorSpeed, -maxStep, maxStep);
+    }
+
+    private bool Advance(FormationState state, double elapsedSeconds)
     {
         var changed = false;
         state.VelocityNorth = 0;
@@ -940,10 +1040,13 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
             .Select(member => Math.Sqrt(member.NorthOffset * member.NorthOffset + member.EastOffset * member.EastOffset))
             .DefaultIfEmpty(0d)
             .Max();
+        var governorFactor = state.GovernorSettings.MaximumTeamSpeedMetresPerSecond <= 0d
+            ? 0d
+            : Math.Clamp(state.GovernorSpeed / state.GovernorSettings.MaximumTeamSpeedMetresPerSecond, 0d, 1d);
         var maxAngularDegrees = maximumRadius <= 0.01d
             ? MaximumRotationDegreesPerSecond
             : Math.Min(MaximumRotationDegreesPerSecond,
-                TransformHorizontalSpeedMetresPerSecond / maximumRadius * 180d / Math.PI);
+                TransformHorizontalSpeedMetresPerSecond / maximumRadius * 180d / Math.PI) * governorFactor;
         var rotationDifference = state.TargetRotationDegrees - state.RotationDegrees;
         if (Math.Abs(rotationDifference) > RotationCompletionDeadbandDegrees)
         {
@@ -964,7 +1067,7 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         }
 
         var maxVerticalOffset = state.Members.Values.Select(member => Math.Abs(member.UpOffset)).DefaultIfEmpty(0d).Max();
-        var maxScaleRate = MaximumScalePerSecond;
+        var maxScaleRate = MaximumScalePerSecond * governorFactor;
         if (maximumRadius > 0.01d)
             maxScaleRate = Math.Min(maxScaleRate, TransformHorizontalSpeedMetresPerSecond / maximumRadius);
         if (maxVerticalOffset > 0.01d)
@@ -998,7 +1101,7 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         {
             var directionNorth = north / distance;
             var directionEast = east / distance;
-            var maximumTeamSpeed = MaximumSafeTeamHorizontalSpeed(state, directionNorth, directionEast);
+            var maximumTeamSpeed = Math.Min(state.GovernorSpeed, MaximumSafeTeamHorizontalSpeed(state, directionNorth, directionEast));
             var step = Math.Min(distance, maximumTeamSpeed * elapsedSeconds);
             if (step > 0)
             {
@@ -1024,7 +1127,7 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         if (Math.Abs(altitudeDifference) > 0.005)
         {
             var direction = Math.Sign(altitudeDifference);
-            var maximumTeamSpeed = MaximumSafeTeamVerticalSpeed(state, direction);
+            var maximumTeamSpeed = Math.Min(state.GovernorSpeed, MaximumSafeTeamVerticalSpeed(state, direction));
             var step = direction * Math.Min(Math.Abs(altitudeDifference), maximumTeamSpeed * elapsedSeconds);
             if (Math.Abs(step) > 0)
             {
@@ -1056,13 +1159,16 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         state.RotationDegrees == state.TargetRotationDegrees &&
         state.Scale == state.TargetScale;
 
-    private static double MaximumSafeTeamHorizontalSpeed(FormationState state, double directionNorth, double directionEast)
+    private double MaximumSafeTeamHorizontalSpeed(FormationState state, double directionNorth, double directionEast)
     {
         var limit = IsTransforming(state)
             ? CombinedTransformHorizontalSpeedMetresPerSecond
             : HorizontalSpeedMetresPerSecond;
         foreach (var member in state.Members.Values)
         {
+            if (_units.TryGet(member.UnitId, out var observed) && observed?.IsGhost == true &&
+                _ghosts.GetMaximumHorizontalSpeedMetresPerSecond(member.UnitId) is { } ghostLimit)
+                limit = Math.Min(limit, ghostLimit);
             var transform = TransformOffset(state, member);
             var velocity = TransformVelocity(state, member, transform);
             var dot = directionNorth * velocity.North + directionEast * velocity.East;
@@ -1091,8 +1197,20 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         return limit;
     }
 
-    private static void BeginManeuverLocked(FormationState state, string maneuverName)
+    private void BeginManeuverLocked(FormationState state, string maneuverName)
     {
+        var continuingPausedState = state.GovernorState == FormationGovernorState.Paused;
+        var currentPace = state.GovernorSpeed;
+        state.GovernorSettings = FormationGovernorSettings.Normalize(_settings?.Current.FormationGovernor);
+        state.GovernorDesiredSpeed = state.GovernorSettings.MaximumTeamSpeedMetresPerSecond;
+        state.GovernorSpeed = Math.Min(currentPace, state.GovernorSettings.MaximumTeamSpeedMetresPerSecond);
+        if (!continuingPausedState)
+        {
+            state.GovernorState = state.GovernorSpeed < state.GovernorDesiredSpeed - 0.05d
+                ? FormationGovernorState.Recovering
+                : FormationGovernorState.Cruising;
+            state.GovernorPausedSince = null;
+        }
         state.ManeuverName = maneuverName;
         state.ManeuverStartedAt = DateTimeOffset.UtcNow;
         state.ManeuverDeadline = state.ManeuverStartedAt.Value + EstimateManeuverTimeout(state);
@@ -1225,7 +1343,12 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
                     await _ghosts.SetFormationTargetAsync(pending.Member.UnitId, new(pending.Target.LockId, pending.Target.LatitudeDegrees,
                         pending.Target.LongitudeDegrees, pending.Target.AltitudeAglMetres, pending.Target.VelocityNorthMetresPerSecond,
                         pending.Target.VelocityEastMetresPerSecond, pending.Target.VelocityUpMetresPerSecond,
-                        state.ManeuverName.Equals("formation entry", StringComparison.Ordinal)), cancellationToken);
+                        state.ManeuverName.Equals("formation entry", StringComparison.Ordinal))
+                    {
+                        CorrectionNorthMetresPerSecond = pending.Target.CorrectionNorthMetresPerSecond,
+                        CorrectionEastMetresPerSecond = pending.Target.CorrectionEastMetresPerSecond,
+                        CorrectionUpMetresPerSecond = pending.Target.CorrectionUpMetresPerSecond
+                    }, cancellationToken);
                     lock (_gate)
                     {
                         if (ReferenceEquals(_state, state))
@@ -1312,10 +1435,47 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
                 var longitude = baseLongitude + transform.East / (EarthRadiusMetres * Math.Cos(baseLatitude * Math.PI / 180d)) * 180d / Math.PI;
                 var (velocityNorth, velocityEast) = LimitHorizontalVelocity(state,
                     northVelocity + transformVelocity.North, eastVelocity + transformVelocity.East);
+                var correctionNorth = 0d;
+                var correctionEast = 0d;
+                var correctionUp = 0d;
+                if (unit.Telemetry is { IsStale: false } telemetry &&
+                    telemetry.LatitudeDegrees is { } currentLat && telemetry.LongitudeDegrees is { } currentLon &&
+                    telemetry.VelocityNorthMetresPerSecond is { } currentNorthVelocity &&
+                    telemetry.VelocityEastMetresPerSecond is { } currentEastVelocity)
+                {
+                    var errorNorth = (latitude - currentLat) * Math.PI / 180d * EarthRadiusMetres;
+                    var errorEast = (longitude - currentLon) * Math.PI / 180d * EarthRadiusMetres * Math.Cos(baseLatitude * Math.PI / 180d);
+                    var rawNorth = errorNorth * 1.2d - (currentNorthVelocity - velocityNorth) * 0.8d;
+                    var rawEast = errorEast * 1.2d - (currentEastVelocity - velocityEast) * 0.8d;
+                    var rawUp = telemetry.AltitudeAglMetres is { } currentAltitude && telemetry.VelocityDownMetresPerSecond is { } downVelocity
+                        ? (Math.Max(0, baseAltitude + transform.Up) - currentAltitude) * 0.8d + downVelocity * 0.6d
+                        : 0d;
+                    var cap = state.GovernorSettings.MaximumMemberCorrectionSpeedMetresPerSecond;
+                    if (unit.IsGhost && _ghosts.GetMaximumHorizontalSpeedMetresPerSecond(unit.Id) is { } knownCap)
+                        cap = Math.Min(cap, knownCap);
+                    var magnitude = Math.Sqrt(rawNorth * rawNorth + rawEast * rawEast + rawUp * rawUp);
+                    if (magnitude > cap && magnitude > 0d) { rawNorth *= cap / magnitude; rawEast *= cap / magnitude; rawUp *= cap / magnitude; }
+                    correctionNorth = rawNorth;
+                    correctionEast = rawEast;
+                    correctionUp = rawUp;
+                }
                 var target = new FormationMemberTarget(state.LockId, member.UnitId, baseLatitude, baseLongitude, baseAltitude,
                     latitude, longitude, Math.Max(0, baseAltitude + transform.Up), velocityNorth, velocityEast,
                     Math.Clamp(upVelocity + transformVelocity.Up, -VerticalSpeedMetresPerSecond, VerticalSpeedMetresPerSecond), DateTimeOffset.UtcNow,
-                    state.TargetRevision, state.PoseRevision);
+                    state.TargetRevision, state.PoseRevision)
+                {
+                    CorrectionNorthMetresPerSecond = correctionNorth,
+                    CorrectionEastMetresPerSecond = correctionEast,
+                    CorrectionUpMetresPerSecond = correctionUp
+                };
+                member.TrackingErrorMetres = unit.Telemetry is { } observedTelemetry &&
+                    observedTelemetry.LatitudeDegrees is { } observedLat && observedTelemetry.LongitudeDegrees is { } observedLon
+                    ? Distance(observedLat, observedLon, latitude, longitude)
+                    : null;
+                member.CorrectionSpeedMetresPerSecond = Math.Sqrt(correctionNorth * correctionNorth + correctionEast * correctionEast + correctionUp * correctionUp);
+                member.TrackingState = member.TrackingErrorMetres is null ? "Telemetry unavailable" :
+                    member.TrackingErrorMetres >= state.GovernorSettings.PauseErrorMetres ? "Paused" :
+                    member.TrackingErrorMetres > state.GovernorSettings.SlowdownErrorMetres ? "Catching up" : "On track";
                 batch.Add(new(member, unit, target, begin));
             }
             return batch;
@@ -1719,7 +1879,12 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
                     return new FormationLockMemberSnapshot(member.UnitId, member.Name, member.NorthOffset, member.EastOffset, member.UpOffset,
                         member.ControlState is FormationMemberControlState.Active or FormationMemberControlState.Pending, detail,
                         member.Executor.Backend, member.ControlState, member.LastSetpointAt, transform.North, transform.East, transform.Up,
-                        converged);
+                        converged)
+                    {
+                        TrackingErrorMetres = member.TrackingErrorMetres,
+                        CorrectionSpeedMetresPerSecond = member.CorrectionSpeedMetresPerSecond,
+                        TrackingState = member.TrackingState
+                    };
                 }).ToArray();
                 var allConverged = memberSnapshots.Length > 0 && memberSnapshots.All(member => member.IsAtTarget);
                 if (state.RequiresConvergence)
@@ -1743,7 +1908,13 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
                     state.Latitude, state.Longitude, state.Altitude, state.TargetLatitude, state.TargetLongitude, state.TargetAltitude,
                     memberSnapshots, state.Findings, interruption, DateTimeOffset.UtcNow,
                     state.RotationDegrees, state.TargetRotationDegrees, state.Scale * 100d, state.TargetScale * 100d, allConverged,
-                    state.InterruptionCode);
+                    state.InterruptionCode)
+                {
+                    LockId = state.LockId,
+                    CurrentSpeedMetresPerSecond = state.GovernorSpeed,
+                    MaximumSpeedMetresPerSecond = state.GovernorSettings.MaximumTeamSpeedMetresPerSecond,
+                    GovernorState = state.GovernorState
+                };
             }
         }
         NotifyChanged();
@@ -1808,6 +1979,13 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         public long PoseRevision { get; set; }
         public bool RequiresConvergence { get; set; }
         public DateTimeOffset? TargetStableSince { get; set; }
+        public FormationGovernorSettings GovernorSettings { get; set; } = FormationGovernorSettings.Defaults;
+        public FormationGovernorState GovernorState { get; set; } = FormationGovernorState.Cruising;
+        public double GovernorSpeed { get; set; }
+        public double GovernorDesiredSpeed { get; set; }
+        public double GovernorTrackingError { get; set; }
+        public DateTimeOffset? GovernorPausedSince { get; set; }
+        public DateTimeOffset LastGovernorDispatchAt { get; set; } = DateTimeOffset.MinValue;
         public string ManeuverName { get; set; } = "movement";
         public DateTimeOffset? ManeuverStartedAt { get; set; }
         public DateTimeOffset? ManeuverDeadline { get; set; }
@@ -1834,5 +2012,8 @@ public sealed class FormationLockWorkflow : IFormationLockWorkflow, IHostedServi
         public string? Detail { get; set; }
         public DateTimeOffset? LastSetpointAt { get; set; }
         public bool IsActivating { get; set; }
+        public double? TrackingErrorMetres { get; set; }
+        public double? CorrectionSpeedMetresPerSecond { get; set; }
+        public string TrackingState { get; set; } = "On track";
     }
 }

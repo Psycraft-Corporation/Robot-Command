@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using RobotCommand.Core;
 
 namespace RobotCommand.Models;
 
@@ -47,4 +48,10 @@ public sealed record AppUiSettings(
 {
     [JsonPropertyName("units")]
     public AppUnitSettings Units { get; init; } = new();
+
+    [JsonPropertyName("formationGovernor")]
+    public FormationGovernorSettings FormationGovernor { get; init; } = FormationGovernorSettings.Defaults;
+
+    [JsonPropertyName("batteryConfigurations")]
+    public Dictionary<string, UnitBatteryConfiguration> BatteryConfigurations { get; init; } = new(StringComparer.Ordinal);
 }

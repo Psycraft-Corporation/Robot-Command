@@ -25,7 +25,8 @@ public sealed class MavlinkConnectionTests
         transport.Emit(GlobalPosition(1, 47.0, 8.0, 500, 10) with { Sequence = 12 });
 
         var link = Assert.Single(connection.LiveSnapshot.Links);
-        Assert.Equal(0d, link.PacketLoss);
+        Assert.Null(link.PacketLoss);
+        Assert.Null(link.Quality);
         await connection.DisposeAsync();
     }
 
@@ -41,8 +42,106 @@ public sealed class MavlinkConnectionTests
         transport.Emit(GlobalPosition(1, 47.0, 8.0, 500, 10) with { Sequence = 12 });
 
         var link = Assert.Single(connection.LiveSnapshot.Links);
-        Assert.Equal(0d, link.PacketLoss);
+        Assert.Null(link.PacketLoss);
+        Assert.Null(link.Quality);
         Assert.Equal(AvailabilityState.Online, connection.State);
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task BatteryStatus_PreservesBatteryIdsAndUsesFreshSysStatusOnlyAsScalarFallback()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport);
+        transport.OnOpen = () => transport.Emit(Heartbeat(1) with { ReceivedAt = now });
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+        transport.Emit(new MavlinkPacket(2, 1, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.BatteryStatus,
+            new Dictionary<string, object>
+            {
+                ["id"] = (byte)1,
+                ["voltages"] = new ushort[] { 3800, 3790, ushort.MaxValue },
+                ["voltages_ext"] = new ushort[] { 0 },
+                ["current_battery"] = (short)125,
+                ["battery_remaining"] = (sbyte)100,
+                ["current_consumed"] = -1,
+                ["charge_state"] = (byte)1,
+                ["fault_bitmask"] = 0u
+            }, now));
+        transport.Emit(new MavlinkPacket(2, 2, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.BatteryStatus,
+            new Dictionary<string, object>
+            {
+                ["id"] = (byte)2,
+                ["voltages"] = new ushort[] { 16000, ushort.MaxValue },
+                ["battery_remaining"] = (sbyte)-1,
+                ["current_battery"] = (short)-1
+            }, now.AddMilliseconds(10)));
+        transport.Emit(new MavlinkPacket(2, 3, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.SystemStatus,
+            new Dictionary<string, object>
+            {
+                ["voltage_battery"] = (ushort)15000,
+                ["current_battery"] = (short)-1,
+                ["battery_remaining"] = (sbyte)75,
+                ["onboard_control_sensors_present"] = 0u,
+                ["onboard_control_sensors_enabled"] = 0u,
+                ["onboard_control_sensors_health"] = 0u,
+                ["drop_rate_comm"] = ushort.MaxValue,
+                ["errors_comm"] = ushort.MaxValue
+            }, now.AddMilliseconds(20)));
+
+        var telemetry = Assert.Single(connection.LiveSnapshot.Telemetry);
+
+        Assert.Equal(new byte[] { 1, 2 }, telemetry.Batteries!.Select(item => item.Id).ToArray());
+        Assert.Equal(7.59, telemetry.Batteries[0].PackVoltageVolts!.Value, 2);
+        Assert.Equal(16d, telemetry.Batteries[1].PackVoltageVolts!.Value);
+        Assert.Empty(telemetry.Batteries[1].CellVoltagesVolts);
+        Assert.Null(telemetry.Batteries[1].RemainingPercent);
+        Assert.Null(telemetry.Batteries[1].CurrentAmps);
+        Assert.Equal(75, telemetry.BatteryRemainingPercent!.Value);
+        Assert.All(telemetry.Batteries, item => Assert.Equal("BATTERY_STATUS", item.Source));
+        var diagnostics = Assert.Single(connection.LiveSnapshot.VehicleDiagnostics);
+        Assert.All(diagnostics.Batteries, item => Assert.Equal(BatteryHealthState.Unverified, item.State));
+        Assert.Equal(VehicleDiagnosticCheckState.Unknown,
+            Assert.Single(diagnostics.Checks.Where(item => item.Code == "PX4_BATTERY")).State);
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task BatteryStatus_UsesNewerSysStatusWhenPerBatterySamplesAreStale()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport);
+        transport.OnOpen = () => transport.Emit(Heartbeat(1) with { ReceivedAt = now });
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+        transport.Emit(new MavlinkPacket(2, 1, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.BatteryStatus,
+            new Dictionary<string, object>
+            {
+                ["id"] = (byte)1,
+                ["voltages"] = new ushort[] { 12000, ushort.MaxValue },
+                ["battery_remaining"] = (sbyte)100
+            }, now.AddSeconds(-7)));
+        transport.Emit(new MavlinkPacket(2, 2, 1, MavlinkValues.MavCompIdAutopilot1, MavlinkMessageIds.SystemStatus,
+            new Dictionary<string, object>
+            {
+                ["voltage_battery"] = (ushort)15000,
+                ["current_battery"] = (short)-1,
+                ["battery_remaining"] = (sbyte)75,
+                ["onboard_control_sensors_present"] = 0u,
+                ["onboard_control_sensors_enabled"] = 0u,
+                ["onboard_control_sensors_health"] = 0u,
+                ["drop_rate_comm"] = ushort.MaxValue,
+                ["errors_comm"] = ushort.MaxValue
+            }, now));
+
+        var telemetry = Assert.Single(connection.LiveSnapshot.Telemetry);
+
+        var fallback = Assert.Single(telemetry.Batteries!);
+        Assert.Equal("SYS_STATUS fallback", fallback.Source);
+        Assert.Null(fallback.CurrentAmps);
+        Assert.Equal(75, fallback.RemainingPercent);
         await connection.DisposeAsync();
     }
 
@@ -59,9 +158,158 @@ public sealed class MavlinkConnectionTests
         transport.Emit(GlobalPosition(1, 47.0, 8.0, 500, 10) with { Sequence = 11 });
 
         var link = Assert.Single(connection.LiveSnapshot.Links);
-        Assert.Equal(0d, link.PacketLoss);
+        Assert.Null(link.PacketLoss);
+        Assert.Null(link.Quality);
         Assert.DoesNotContain(connection.LiveSnapshot.VehicleDiagnostics.Single().Blockers,
             item => item.Code == "MAVLINK_LINK");
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task MixedComponentsOnOneRouteDoNotProduceMisleadingPacketLoss()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport);
+        transport.OnOpen = () => transport.Emit(Heartbeat(1) with { Sequence = 0, ReceivedAt = start });
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+
+        // Components can have independent sequence counters even when a
+        // router presents them on one receive route. Their counters must not
+        // be combined into an apparent physical-link loss percentage.
+        transport.Emit(CameraHeartbeat(1, MavlinkValues.MavCompIdCamera) with
+        {
+            Sequence = 200,
+            ReceivedAt = start.AddMilliseconds(100)
+        });
+        for (var index = 1; index <= 30; index++)
+        {
+            transport.Emit(GlobalPosition(1, 47.0, 8.0, 500, 10) with
+            {
+                Sequence = (byte)(index * 2),
+                ReceivedAt = start.AddMilliseconds(index * 500)
+            });
+        }
+
+        var link = Assert.Single(connection.LiveSnapshot.Links);
+        Assert.Null(link.PacketLoss);
+        Assert.Null(link.Quality);
+        Assert.Equal(AvailabilityState.Online, connection.State);
+        Assert.Equal("Signal not measured", link.Health);
+        Assert.Contains("multiple MAVLink components", link.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(connection.LiveSnapshot.VehicleDiagnostics.Single().Blockers,
+            item => item.Code == "MAVLINK_LINK");
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SignalHealth_WarmsUpAndRecoversFromRecentPacketLoss()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport);
+        transport.OnOpen = () => transport.Emit(Heartbeat(1) with { Sequence = 0, ReceivedAt = start });
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+
+        // Simulate a burst of missing frames. Until both the time and sample
+        // thresholds are satisfied, early sequence gaps must not paint the link
+        // degraded or display a misleading percentage.
+        for (var index = 1; index <= 30; index++)
+        {
+            var receivedAt = start.AddMilliseconds(index * 500);
+            transport.Emit(GlobalPosition(1, 47.0, 8.0, 500, 10) with
+            {
+                Sequence = (byte)(index * 2),
+                ReceivedAt = receivedAt
+            });
+
+            if (index == 10)
+            {
+                var warmingLink = Assert.Single(connection.LiveSnapshot.Links);
+                Assert.Null(warmingLink.Quality);
+                Assert.Equal(AvailabilityState.Online, connection.State);
+            }
+        }
+
+        Assert.Equal(AvailabilityState.Degraded, connection.State);
+        var degradedLink = Assert.Single(connection.LiveSnapshot.Links);
+        Assert.True(degradedLink.PacketLoss >= 10);
+
+        // Keep the sequence contiguous long enough for the ten-second sample
+        // window and recovery hysteresis to clear the older burst.
+        for (var index = 1; index <= 90; index++)
+        {
+            transport.Emit(GlobalPosition(1, 47.0, 8.0, 500, 10) with
+            {
+                Sequence = (byte)(60 + index),
+                ReceivedAt = start.AddSeconds(15).AddMilliseconds(index * 250)
+            });
+        }
+
+        Assert.Equal(AvailabilityState.Online, connection.State);
+        var recoveredLink = Assert.Single(connection.LiveSnapshot.Links);
+        Assert.True(recoveredLink.PacketLoss < 10);
+        Assert.Equal("Healthy", recoveredLink.Health);
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RadioStatusFromDifferentSystemIdReportsMetricsOnItsReceiveRoute()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport);
+        transport.OnOpen = () => transport.Emit(Heartbeat(1) with { Sequence = 0, ReceivedAt = start });
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+
+        for (var index = 1; index <= 30; index++)
+        {
+            transport.Emit(RadioStatus(255, 190, 188, 180, 178, 75, 3, 1) with
+            {
+                Sequence = (byte)index,
+                ReceivedAt = start.AddMilliseconds(index * 250)
+            });
+        }
+
+        var link = Assert.Single(connection.LiveSnapshot.Links);
+        Assert.Equal(190 / 1.9 - 127, link.RssiDbm!.Value, 1);
+        Assert.Equal((190 - 180) / 1.9, link.SnrDb!.Value, 1);
+        Assert.Equal(AvailabilityState.Degraded, connection.State);
+        Assert.Equal("Signal severe", link.Health);
+        var linkDiagnostic = connection.LiveSnapshot.VehicleDiagnostics.Single().Checks
+            .Single(item => item.Code == "MAVLINK_LINK");
+        Assert.Equal(VehicleDiagnosticCheckState.Warning, linkDiagnostic.State);
+        Assert.Contains("5.3 dB", linkDiagnostic.Detail, StringComparison.Ordinal);
+        Assert.Contains("remote SNR", link.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("tx buffer 75%", link.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("rx errors 3", link.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("corrected 1", link.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("RADIO_STATUS last received", link.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("framing errors", link.Message, StringComparison.OrdinalIgnoreCase);
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task StaleRadioStatusIsNotReportedAsCurrentSignalHealth()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport);
+        transport.OnOpen = () => transport.Emit(Heartbeat(1) with { Sequence = 0, ReceivedAt = now });
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+        transport.Emit(RadioStatus(255, 190, 188, 180, 178, 75, 3, 1) with
+        {
+            ReceivedAt = now.AddSeconds(-6)
+        });
+
+        var link = Assert.Single(connection.LiveSnapshot.Links);
+        Assert.Null(link.RssiDbm);
+        Assert.Null(link.SnrDb);
+        Assert.Equal("Signal not measured", link.Health);
         await connection.DisposeAsync();
     }
 
@@ -534,6 +782,101 @@ public sealed class MavlinkConnectionTests
             out var progress));
         Assert.Equal(FlightMissionExecutionState.Failsafe, progress.State);
         Assert.Contains("Failsafe activated", progress.Summary, StringComparison.Ordinal);
+
+        await connection.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(MavlinkAutopilotProfile.Px4, MavlinkValues.MavAutopilotPx4, MavlinkValues.Px4AutoLoiterCustomMode)]
+    [InlineData(MavlinkAutopilotProfile.ArduPilot, MavlinkValues.MavAutopilotArduPilot, 4u)]
+    public async Task VehicleFailsafeStatus_FailsActiveCommandAndSurfacesGenericBlocker(
+        MavlinkAutopilotProfile profile,
+        byte mavAutopilot,
+        uint customMode)
+    {
+        var transport = new FakeTransport();
+        var commands = new EntityStore<string, OperationalCommandRecord>(item => item.Id, StringComparer.Ordinal);
+        var connection = CreateConnection(transport, autopilot: profile, commands: commands);
+        transport.OnOpen = () =>
+        {
+            transport.Emit(Heartbeat(1, autopilot: mavAutopilot, customMode: customMode));
+            transport.Emit(GlobalPosition(1, 43.7, -79.4, 500, 10));
+        };
+        transport.OnSend = payload =>
+        {
+            if (payload is [2] or [9])
+                transport.Emit(CommandAck(1, MavlinkCommandIds.DoReposition, MavlinkValues.MavResultAccepted));
+        };
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+        commands.Upsert(new OperationalCommandRecord(
+            "failsafe-go-to",
+            "GoTo",
+            "Vehicle",
+            "mavlink:mavlink:1",
+            "mavlink",
+            OperationalCommandState.InProgress,
+            "Go To",
+            "Go To pending",
+            "correlation",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow));
+
+        var result = await connection.SendOperatorCommandAsync(
+            new OperatorCommandRequest(
+                "failsafe-go-to",
+                "correlation",
+                "idempotency",
+                OperatorCommandKind.GoTo,
+                new OperatorCommandTarget("mavlink", "mavlink:mavlink:1", null, DateTimeOffset.UtcNow),
+                "test",
+                false,
+                DateTimeOffset.UtcNow,
+                Parameters: OperatorCommandParameters.GlobalGoTo(43.701, -79.401, 510, 2)),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Accepted, result.Message);
+        Assert.Equal(OperationalCommandState.InProgress, result.State);
+
+        transport.Emit(StatusText(1, "Failsafe activated: entering Hold for 5 seconds", severity: 6));
+        transport.Emit(GlobalPosition(1, 43.701, -79.401, 510, 10));
+
+        var command = Assert.Single(commands.Items);
+        Assert.Equal(OperationalCommandState.Failed, command.State);
+        Assert.Equal("VEHICLE_FAILSAFE", command.Reason);
+        Assert.Contains("vehicle reported a failsafe", command.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(profile.ToString(), command.Message, StringComparison.OrdinalIgnoreCase);
+
+        var diagnostics = Assert.Single(connection.LiveSnapshot.VehicleDiagnostics);
+        var failsafe = Assert.Single(diagnostics.Blockers.Where(item => item.Code == "VEHICLE_FAILSAFE"));
+        Assert.Contains("Vehicle reported an active failsafe", failsafe.Detail, StringComparison.Ordinal);
+        var message = Assert.Single(diagnostics.RecentMessages.Where(item => item.Source == "Vehicle safety"));
+        Assert.Contains("Failsafe reported by vehicle", message.Text, StringComparison.Ordinal);
+
+        transport.Emit(StatusText(1, "Failsafe cleared", severity: 6));
+        Assert.DoesNotContain(connection.LiveSnapshot.VehicleDiagnostics.Single().Checks,
+            item => item.Code == "VEHICLE_FAILSAFE");
+
+        await connection.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PreArmFailsafeWarning_DoesNotMarkVehicleFailsafeActive()
+    {
+        var transport = new FakeTransport();
+        var connection = CreateConnection(transport,
+            adapters: [new ArduPilotMavlinkAutopilotAdapter()],
+            autopilot: MavlinkAutopilotProfile.ArduPilot);
+        transport.OnOpen = () => transport.Emit(Heartbeat(
+            1,
+            autopilot: MavlinkValues.MavAutopilotArduPilot,
+            customMode: 4));
+
+        await connection.ConnectAsync(ConnectionCredentials.Empty, false, TestContext.Current.CancellationToken);
+        transport.Emit(StatusText(1, "PreArm: Radio failsafe on"));
+
+        var diagnostics = Assert.Single(connection.LiveSnapshot.VehicleDiagnostics);
+        Assert.DoesNotContain(diagnostics.Checks, item => item.Code == "VEHICLE_FAILSAFE");
 
         await connection.DisposeAsync();
     }
@@ -1558,7 +1901,7 @@ public sealed class MavlinkConnectionTests
             },
             DateTimeOffset.UtcNow);
 
-    private static MavlinkPacket StatusText(byte systemId, string text)
+    private static MavlinkPacket StatusText(byte systemId, string text, byte severity = 4)
         => new(
             2,
             3,
@@ -1567,7 +1910,7 @@ public sealed class MavlinkConnectionTests
             MavlinkMessageIds.StatusText,
             new Dictionary<string, object>
             {
-                ["severity"] = (byte)4,
+                ["severity"] = severity,
                 ["text"] = text,
                 ["id"] = (ushort)0,
                 ["chunk_seq"] = (byte)0
@@ -1586,6 +1929,33 @@ public sealed class MavlinkConnectionTests
                 ["rssi"] = rssi,
                 ["chan1_raw"] = channel1,
                 ["chan2_raw"] = channel2 ?? ushort.MaxValue
+            },
+            DateTimeOffset.UtcNow);
+
+    private static MavlinkPacket RadioStatus(
+        byte systemId,
+        byte rssi,
+        byte remoteRssi,
+        byte noise,
+        byte remoteNoise,
+        byte transmitBuffer,
+        ushort receiveErrors,
+        ushort correctedPackets)
+        => new(
+            2,
+            109,
+            systemId,
+            MavlinkValues.MavCompIdAutopilot1,
+            MavlinkMessageIds.RadioStatus,
+            new Dictionary<string, object>
+            {
+                ["rssi"] = rssi,
+                ["remrssi"] = remoteRssi,
+                ["noise"] = noise,
+                ["remnoise"] = remoteNoise,
+                ["txbuf"] = transmitBuffer,
+                ["rxerrors"] = receiveErrors,
+                ["fixed"] = correctedPackets
             },
             DateTimeOffset.UtcNow);
 

@@ -22,6 +22,7 @@ using Mapsui.UI.Avalonia;
 using NetTopologySuite.Geometries;
 using RobotCommand.Core;
 using RobotCommand.Infrastructure;
+using RobotCommand.Localization;
 using RobotCommand.Models;
 using RobotCommand.Services;
 using RobotCommand.Services.Maps;
@@ -166,16 +167,23 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
     private string? _loadedPresentationStyleId;
     private int? _dragVertexIndex;
     private ContextMenu? _mapContextMenu;
-    private string? _mapContextMenuSignature;
     private MapCommandTarget? _mapContextTarget;
+    private MapContextScope? _mapContextScope;
+    private bool _mapContextMenuItemsBuilt;
+    private int _mapUnitsPanelRefreshPending;
+    private int _mapUnitsPanelRefreshDirty;
+    private MenuItem? _mapContextSummaryItem;
+    private MenuItem? _mapContextExecuteItem;
+    private MenuItem? _mapContextCancelItem;
+    private MenuItem? _mapContextFindingsItem;
     private MapCommandTarget? _mapAssemblyStart;
     private MapCommandTarget? _mapAssemblyEnd;
     private string? _mapAssemblyFormationId;
     private bool _mapAssemblyCapturingStart;
     private bool _mapAssemblyCapturingEnd;
-    private bool _mapAssemblyChoosingFormation;
     private bool _mapAwaitingConfirmation;
     private bool _mapConfirmationMenuPending;
+    private bool _mapTeamCommandPreparing;
     private OperatorControlsViewModel? _mapOperatorControls;
     private UnitsPanelViewModel? _mapUnitsPanel;
     private KeyModifiers _lastMapKeyModifiers;
@@ -640,11 +648,17 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
         else if (change.Property == MapUnitsPanelProperty)
         {
             if (_mapUnitsPanel is not null)
+            {
                 _mapUnitsPanel.PropertyChanged -= OnMapUnitsPanelPropertyChanged;
+                _mapUnitsPanel.UnitSelectionChanged -= OnMapUnitsSelectionChanged;
+            }
 
             _mapUnitsPanel = change.NewValue as UnitsPanelViewModel;
             if (_mapUnitsPanel is not null)
+            {
                 _mapUnitsPanel.PropertyChanged += OnMapUnitsPanelPropertyChanged;
+                _mapUnitsPanel.UnitSelectionChanged += OnMapUnitsSelectionChanged;
+            }
         }
         else if (change.Property == CurrentViewportProperty &&
                  change.NewValue is MapViewportSnapshot viewport &&
@@ -2861,7 +2875,8 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
                 var request = new MapAssemblyRequest(
                     _mapAssemblyFormationId,
                     start,
-                    assemblyPoint);
+                    assemblyPoint,
+                    _mapContextScope);
                 MapOperatorControls?.UpdateFormationPreview(request);
                 _mapAwaitingConfirmation = true;
                 MapAssembleCommand?.Execute(request);
@@ -3350,10 +3365,9 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
             return;
         }
 
-        var canPrepareTeamGoTo = _mapUnitsPanel?.PrepareMapTeamGoToCommand?.CanExecute(target) == true;
-        if (!canPrepareTeamGoTo &&
-            (string.IsNullOrWhiteSpace(Presentation?.Scene.SelectedVehicleId) ||
-             MapOperatorControls?.HasCommandSelection != true))
+        var scope = ResolveMapContextScope();
+        if (scope is null ||
+            (scope.Kind != MapContextScopeKind.Team && MapOperatorControls?.HasCommandSelection != true))
         {
             return;
         }
@@ -3364,6 +3378,7 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
             return;
         }
 
+        _mapContextScope = scope;
         OpenMapContextMenu(point.Position, target, awaitingConfirmation: false);
         e.Handled = true;
     }
@@ -3547,7 +3562,8 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
         var request = new MapAssemblyRequest(
             _mapAssemblyFormationId,
             start,
-            point);
+            point,
+            _mapContextScope);
         MapOperatorControls?.UpdateFormationPreview(request);
         _mapAwaitingConfirmation = true;
         MapAssembleCommand?.Execute(request);
@@ -3627,189 +3643,155 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
             return;
         }
 
-        var pending = _mapOperatorControls?.PendingPlan;
-        var teamPending = _mapUnitsPanel?.PendingFormationOperation;
-        var pendingTitle = teamPending is { } teamOperation
-            ? $"{teamOperation.Title} - Team"
-            : pending is { } operatorOperation
-                ? $"{operatorOperation.DisplayName} - {operatorOperation.TargetName}"
-                : null;
-        var teamGoToCommand = _mapUnitsPanel?.PrepareMapTeamGoToCommand;
-        var canPrepareTeamGoTo = teamGoToCommand?.CanExecute(target) == true;
-        var canPrepareGoTo = MapGoToCommand?.CanExecute(target) == true;
-        var canPrepareSetHeading = MapSetHeadingCommand?.CanExecute(target) == true;
-        var canPreparePointGimbal = MapPointGimbalCommand?.CanExecute(target) == true;
-        var findingSignature = pending is null
-            ? string.Empty
-            : string.Join('|', _mapOperatorControls?.Findings.Select(item => $"{item.Severity}:{item.Message}") ?? []);
-        var teamFindingSignature = teamPending is null
-            ? string.Empty
-            : string.Join('|', teamPending.Findings.Select(item => $"{item.Severity}:{item.Message}"));
-        var signature = string.Join('|',
-            _mapAwaitingConfirmation,
-            target.LatitudeDegrees.ToString("R", CultureInfo.InvariantCulture),
-            target.LongitudeDegrees.ToString("R", CultureInfo.InvariantCulture),
-            pendingTitle,
-            findingSignature,
-            teamFindingSignature,
-            canPrepareTeamGoTo,
-            canPrepareGoTo,
-            canPrepareSetHeading,
-            canPreparePointGimbal,
-            _mapOperatorControls?.HasMultiUnitSelection == true,
-            _mapAssemblyChoosingFormation,
-            _mapAssemblyStart is not null,
-            _mapAssemblyEnd is not null,
-            _mapAssemblyFormationId);
-        // Telemetry and command-history updates can arrive several times per
-        // second while the menu is open. Rebuilding Items on every update
-        // destroys the current MenuItem and steals the pointer target, which
-        // makes the menu flicker and prevents a click from reaching the
-        // command. Only rebuild when the menu's actual structure/state changes.
-        if (string.Equals(signature, _mapContextMenuSignature, StringComparison.Ordinal))
+        if (!_mapContextMenuItemsBuilt)
         {
-            return;
-        }
-
-        _mapContextMenuSignature = signature;
-        _mapContextMenu.Items.Clear();
-        if (!_mapAwaitingConfirmation)
-        {
-            if (canPrepareTeamGoTo)
+            _mapContextMenuItemsBuilt = true;
+            if (_mapAwaitingConfirmation)
             {
-                _mapContextMenu.Items.Add(new MenuItem
-                {
-                    Header = "Queue Team Go to here",
-                    Command = new RelayCommand(
-                        parameter => ExecuteMapContextCommand(teamGoToCommand, parameter),
-                        parameter => teamGoToCommand?.CanExecute(parameter) == true),
-                    CommandParameter = target
-                });
-            }
-            else if (_mapOperatorControls?.HasMultiUnitSelection == true)
-            {
-                if (_mapAssemblyChoosingFormation)
-                {
-                    _mapContextMenu.Items.Add(new MenuItem { Header = "Choose formation", IsEnabled = false });
-                    foreach (var formation in _mapOperatorControls.FormationProviders)
-                    {
-                        _mapContextMenu.Items.Add(new MenuItem
-                        {
-                            Header = formation.DisplayName,
-                            Command = new RelayCommand(_ => BeginFormationCapture(formation.Id))
-                        });
-                    }
-                }
-                else if (_mapAssemblyEnd is { } assemblyEnd &&
-                         _mapAssemblyStart is { } assemblyStart &&
-                         _mapAssemblyFormationId is not null)
-                {
-                    var request = new MapAssemblyRequest(
-                        _mapAssemblyFormationId,
-                        assemblyStart,
-                        assemblyEnd);
-                    _mapContextMenu.Items.Add(new MenuItem
-                    {
-                        Header = $"Queue Assemble {_mapOperatorControls.SelectedUnitCount} units",
-                        Command = new RelayCommand(
-                            parameter => ExecuteMapContextCommand(MapAssembleCommand, parameter),
-                            parameter => MapAssembleCommand?.CanExecute(parameter) == true),
-                        CommandParameter = request
-                    });
-                    _mapContextMenu.Items.Add(new MenuItem
-                    {
-                        Header = "Cancel",
-                        Command = new RelayCommand(_ => CancelMapInteraction())
-                    });
-                }
-                else
-                {
-                    _mapContextMenu.Items.Add(new MenuItem
-                    {
-                        Header = $"Queue Assemble {_mapOperatorControls.SelectedUnitCount} units",
-                        Command = new RelayCommand(_ => BeginAssemblyFormationSelection())
-                    });
-                }
+                BuildMapContextReviewMenu();
             }
             else
             {
-                var goTo = new MenuItem
-                {
-                    Header = "Queue Go to here",
-                    Command = new RelayCommand(
-                        parameter => ExecuteMapContextCommand(MapGoToCommand, parameter),
-                        parameter => canPrepareGoTo),
-                    CommandParameter = target
-                };
-                _mapContextMenu.Items.Add(goTo);
+                BuildMapContextActionMenu(target);
             }
-            var setHeading = new MenuItem
+        }
+
+        if (_mapAwaitingConfirmation)
+        {
+            UpdateMapContextReviewMenu();
+        }
+    }
+
+    private void BuildMapContextActionMenu(MapCommandTarget target)
+    {
+        if (_mapContextScope is not { } scope || _mapContextMenu is null)
+        {
+            return;
+        }
+
+        if (scope.Kind == MapContextScopeKind.Team)
+        {
+            if (scope.IsFormationLocked)
             {
-                Header = "Queue Set heading here",
-                Command = new RelayCommand(
-                    parameter => ExecuteMapContextCommand(MapSetHeadingCommand, parameter),
-                    parameter => canPrepareSetHeading),
-                CommandParameter = target
-            };
-            if (canPrepareSetHeading)
-                _mapContextMenu.Items.Add(setHeading);
-            if (canPreparePointGimbal)
+                AddMapContextCommand("Queue Team Go to here", _mapUnitsPanel?.PrepareMapTeamGoToCommand, target);
+            }
+            else
             {
                 _mapContextMenu.Items.Add(new MenuItem
                 {
-                    Header = "Queue point gimbal here",
-                    Command = new RelayCommand(
-                        parameter => ExecuteMapContextCommand(MapPointGimbalCommand, parameter),
-                        parameter => MapPointGimbalCommand?.CanExecute(parameter) == true),
-                    CommandParameter = target
+                    Header = LocalizationService.Current.Get("MapTeamGoToLockRequired"),
+                    IsEnabled = false
                 });
             }
+        }
+        else if (scope.Kind == MapContextScopeKind.Unit)
+        {
+            AddMapContextCommand("Queue Go to here", MapGoToCommand, target);
+        }
+        else
+        {
+            _mapContextMenu.Items.Add(new MenuItem
+            {
+                Header = $"Assemble {scope.UnitIds.Count} units",
+                IsEnabled = false
+            });
+            var providers = _mapOperatorControls?.FormationProviders ?? [];
+            if (providers.Count == 0)
+            {
+                _mapContextMenu.Items.Add(new MenuItem
+                {
+                    Header = LocalizationService.Current.Get("MapNoCompatibleFormations"),
+                    IsEnabled = false
+                });
+            }
+            else
+            {
+                _mapContextMenu.Items.Add(new MenuItem { Header = "Choose formation", IsEnabled = false });
+                foreach (var formation in providers)
+                {
+                    _mapContextMenu.Items.Add(new MenuItem
+                    {
+                        Header = formation.DisplayName,
+                        Command = new RelayCommand(_ => BeginFormationCapture(formation.Id))
+                    });
+                }
+            }
+        }
+
+        if (MapSetHeadingCommand?.CanExecute(target) == true)
+        {
+            AddMapContextCommand("Queue Set heading here", MapSetHeadingCommand, target);
+        }
+        if (MapPointGimbalCommand?.CanExecute(target) == true)
+        {
+            AddMapContextCommand("Queue point gimbal here", MapPointGimbalCommand, target);
+        }
+    }
+
+    private void AddMapContextCommand(string header, ICommand? command, MapCommandTarget target)
+    {
+        if (command is null || _mapContextMenu is null)
+        {
             return;
         }
 
         _mapContextMenu.Items.Add(new MenuItem
         {
-            Header = pendingTitle ?? "Preparing operator command...",
-            IsEnabled = false
+            Header = header,
+            Command = new RelayCommand(parameter => ExecuteMapContextCommand(command, parameter)),
+            CommandParameter = target
         });
-        _mapContextMenu.Items.Add(new Separator());
-        _mapContextMenu.Items.Add(new MenuItem
-        {
-            Header = "Execute command",
-            Command = teamPending is not null
-                ? _mapUnitsPanel?.ExecuteFormationOperationCommand
-                : _mapOperatorControls?.ExecutePendingCommand
-        });
-        _mapContextMenu.Items.Add(new MenuItem
-        {
-            Header = "Clear command queue",
-            Command = teamPending is not null
-                ? _mapUnitsPanel?.CancelFormationOperationCommand
-                : _mapOperatorControls?.CancelPendingCommand
-        });
+    }
 
-        if (teamPending is { } formationOperation)
+    private void BuildMapContextReviewMenu()
+    {
+        if (_mapContextMenu is null)
         {
-            foreach (var finding in formationOperation.Findings)
-            {
-                _mapContextMenu.Items.Add(new MenuItem
-                {
-                    Header = $"{finding.Severity}: {finding.Message}",
-                    IsEnabled = false
-                });
-            }
+            return;
         }
-        else if (pending is not null)
+
+        _mapContextSummaryItem = new MenuItem { IsEnabled = false };
+        _mapContextExecuteItem = new MenuItem { Header = "Execute command" };
+        _mapContextCancelItem = new MenuItem { Header = "Clear command queue" };
+        _mapContextFindingsItem = new MenuItem { IsEnabled = false };
+        _mapContextMenu.Items.Add(_mapContextSummaryItem);
+        _mapContextMenu.Items.Add(new Separator());
+        _mapContextMenu.Items.Add(_mapContextExecuteItem);
+        _mapContextMenu.Items.Add(_mapContextCancelItem);
+        _mapContextMenu.Items.Add(_mapContextFindingsItem);
+        UpdateMapContextReviewMenu();
+    }
+
+    private void UpdateMapContextReviewMenu()
+    {
+        if (_mapContextSummaryItem is null || _mapContextExecuteItem is null ||
+            _mapContextCancelItem is null || _mapContextFindingsItem is null)
         {
-            foreach (var finding in _mapOperatorControls?.Findings ?? [])
-            {
-                _mapContextMenu.Items.Add(new MenuItem
-                {
-                    Header = $"{finding.Severity}: {finding.Message}",
-                    IsEnabled = false
-                });
-            }
+            return;
         }
+
+        var teamPending = _mapUnitsPanel?.PendingFormationOperation;
+        var pending = _mapOperatorControls?.PendingPlan;
+        _mapContextSummaryItem.Header = teamPending is { } teamOperation
+            ? $"{teamOperation.Title} - Team"
+            : pending is { } operatorOperation
+                ? $"{operatorOperation.DisplayName} - {operatorOperation.TargetName}"
+                : _mapTeamCommandPreparing
+                    ? "Preparing Team command..."
+                    : "Preparing operator command...";
+        _mapContextExecuteItem.Command = teamPending is not null
+            ? _mapUnitsPanel?.ExecuteFormationOperationCommand
+            : _mapOperatorControls?.ExecutePendingCommand;
+        _mapContextCancelItem.Command = teamPending is not null
+            ? _mapUnitsPanel?.CancelFormationOperationCommand
+            : _mapOperatorControls?.CancelPendingCommand;
+        var findings = teamPending is not null
+            ? teamPending.Findings.Select(item => $"{item.Severity}: {item.Message}").ToArray()
+            : _mapOperatorControls?.Findings.Select(item => $"{item.Severity}: {item.Message}").ToArray();
+        _mapContextFindingsItem.Header = findings is null || findings.Length == 0
+            ? string.Empty
+            : string.Join(" · ", findings);
+        _mapContextFindingsItem.IsVisible = !string.IsNullOrWhiteSpace(_mapContextFindingsItem.Header?.ToString());
     }
 
     private void OpenMapContextMenu(
@@ -3820,18 +3802,22 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
         if (!awaitingConfirmation)
         {
             _mapConfirmationMenuPending = false;
+            _mapTeamCommandPreparing = false;
             _mapAssemblyStart = null;
             _mapAssemblyEnd = null;
             _mapAssemblyFormationId = null;
             _mapAssemblyCapturingStart = false;
             _mapAssemblyCapturingEnd = false;
-            _mapAssemblyChoosingFormation = false;
             MapOperatorControls?.ClearFormationPreview();
         }
         _mapContextTarget = target;
         _mapAwaitingConfirmation = awaitingConfirmation;
         _mapContextMenu?.Close();
-        _mapContextMenuSignature = null;
+        _mapContextMenuItemsBuilt = false;
+        _mapContextSummaryItem = null;
+        _mapContextExecuteItem = null;
+        _mapContextCancelItem = null;
+        _mapContextFindingsItem = null;
         _mapContextMenu = new ContextMenu
         {
             PlacementTarget = _mapControl,
@@ -3841,27 +3827,24 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
         _mapContextMenu.Open(_mapControl);
     }
 
-    private void BeginAssemblyFormationSelection()
-    {
-        _mapAssemblyStart = null;
-        _mapAssemblyEnd = null;
-        _mapAssemblyFormationId = null;
-        _mapAssemblyChoosingFormation = true;
-        _mapAssemblyCapturingStart = false;
-        _mapAssemblyCapturingEnd = false;
-        RefreshMapContextMenu();
-    }
-
     private void BeginFormationCapture(string formationId)
     {
+        if (_mapContextScope is not { Kind: MapContextScopeKind.UnitSelection } || !IsMapContextScopeCurrent())
+        {
+            ReportMapContextStatus("Selection changed. Reopen the map menu and try again.");
+            CancelMapInteraction();
+            return;
+        }
+
         _mapAssemblyFormationId = formationId;
-        _mapAssemblyChoosingFormation = false;
         _mapAssemblyCapturingStart = true;
         _mapAssemblyCapturingEnd = false;
         _mapAssemblyStart = null;
         _mapAssemblyEnd = null;
         MapOperatorControls?.ClearFormationPreview();
         _mapContextMenu?.Close();
+        _mapContextMenu = null;
+        _mapContextMenuItemsBuilt = false;
     }
 
     private void CancelMapInteraction()
@@ -3875,28 +3858,48 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
         }
         _mapContextMenu?.Close();
         _mapContextMenu = null;
-        _mapContextMenuSignature = null;
+        _mapContextMenuItemsBuilt = false;
         _mapContextTarget = null;
+        _mapContextScope = null;
+        _mapContextSummaryItem = null;
+        _mapContextExecuteItem = null;
+        _mapContextCancelItem = null;
+        _mapContextFindingsItem = null;
         _mapAwaitingConfirmation = false;
         _mapConfirmationMenuPending = false;
+        _mapTeamCommandPreparing = false;
         _mapAssemblyStart = null;
         _mapAssemblyEnd = null;
         _mapAssemblyFormationId = null;
         _mapAssemblyCapturingStart = false;
         _mapAssemblyCapturingEnd = false;
-        _mapAssemblyChoosingFormation = false;
         MapOperatorControls?.ClearFormationPreview();
     }
 
     private void ExecuteMapContextCommand(ICommand? command, object? parameter)
     {
-        if (_mapContextTarget is not { } target)
+        if (_mapContextTarget is not { } target || _mapContextScope is not { } capturedScope)
         {
+            return;
+        }
+
+        if (!capturedScope.Matches(ResolveMapContextScope()))
+        {
+            ReportMapContextStatus("Selection changed. Reopen the map menu.");
+            CancelMapInteraction();
+            return;
+        }
+
+        if (command?.CanExecute(parameter) != true)
+        {
+            ReportMapContextStatus("This map command is no longer available for the current selection.");
+            CancelMapInteraction();
             return;
         }
 
         _mapAwaitingConfirmation = true;
         _mapConfirmationMenuPending = true;
+        _mapTeamCommandPreparing = ReferenceEquals(command, _mapUnitsPanel?.PrepareMapTeamGoToCommand);
 
         // Avalonia closes a ContextMenu after a MenuItem command has handled
         // the pointer event. Wait for that close notification before opening
@@ -3956,6 +3959,8 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
             }
 
             if (_mapAwaitingConfirmation &&
+                _mapUnitsPanel?.PendingFormationOperation is null &&
+                !_mapTeamCommandPreparing &&
                 _mapOperatorControls?.PendingPlan is null &&
                 _mapOperatorControls?.IsPreparingMapCommand != true)
             {
@@ -3963,7 +3968,8 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
                 return;
             }
 
-            RefreshMapContextMenu();
+            if (_mapAwaitingConfirmation)
+                RefreshMapContextMenu();
         });
     }
 
@@ -3978,6 +3984,8 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
             }
 
             if (_mapAwaitingConfirmation &&
+                _mapUnitsPanel?.PendingFormationOperation is null &&
+                !_mapTeamCommandPreparing &&
                 _mapOperatorControls?.PendingPlan is null &&
                 _mapOperatorControls?.IsPreparingMapCommand != true)
             {
@@ -3999,23 +4007,99 @@ public sealed class NativeOperationalMapControl : Grid, IDisposable
             return;
         }
 
+        if (_mapTeamCommandPreparing &&
+            (e.PropertyName == nameof(UnitsPanelViewModel.TeamStatus) ||
+             (e.PropertyName == nameof(UnitsPanelViewModel.PendingFormationOperation) &&
+              _mapUnitsPanel?.PendingFormationOperation is not null)))
+        {
+            _mapTeamCommandPreparing = false;
+        }
+
+        Interlocked.Exchange(ref _mapUnitsPanelRefreshDirty, 1);
+        if (Interlocked.Exchange(ref _mapUnitsPanelRefreshPending, 1) != 0)
+        {
+            return;
+        }
+
         Dispatcher.UIThread.Post(() =>
         {
-            if (_mapConfirmationMenuPending)
+            Interlocked.Exchange(ref _mapUnitsPanelRefreshDirty, 0);
+            try
             {
-                return;
-            }
+                if (!IsMapContextScopeCurrent())
+                {
+                    ReportMapContextStatus("Team or selection changed. Reopen the map menu.");
+                    CancelMapInteraction();
+                }
 
-            if (_mapAwaitingConfirmation &&
-                _mapUnitsPanel?.PendingFormationOperation is null &&
-                _mapOperatorControls?.PendingPlan is null)
+                else if (!_mapConfirmationMenuPending &&
+                         _mapAwaitingConfirmation &&
+                         !_mapTeamCommandPreparing &&
+                         _mapUnitsPanel?.PendingFormationOperation is null &&
+                         _mapOperatorControls?.PendingPlan is null)
+                {
+                    CancelMapInteraction();
+                }
+                else if (!_mapConfirmationMenuPending && _mapAwaitingConfirmation)
+                {
+                    RefreshMapContextMenu();
+                }
+            }
+            finally
             {
-                CancelMapInteraction();
-                return;
+                Volatile.Write(ref _mapUnitsPanelRefreshPending, 0);
+                if (Volatile.Read(ref _mapUnitsPanelRefreshDirty) != 0)
+                {
+                    OnMapUnitsPanelPropertyChanged(sender, e);
+                }
             }
+        }, DispatcherPriority.Background);
+    }
 
-            RefreshMapContextMenu();
-        });
+    private void OnMapUnitsSelectionChanged(object? sender, EventArgs e)
+    {
+        if (_mapContextScope is null || IsMapContextScopeCurrent())
+        {
+            return;
+        }
+
+        ReportMapContextStatus("Team or selection changed. Reopen the map menu.");
+        CancelMapInteraction();
+    }
+
+    private bool IsMapContextScopeCurrent()
+        => _mapContextScope is null || _mapContextScope.Matches(ResolveMapContextScope());
+
+    private MapContextScope? ResolveMapContextScope()
+    {
+        if (_mapUnitsPanel?.SelectedTeam is { } team)
+        {
+            var isLocked = _mapUnitsPanel.IsTeamFormationLocked;
+            return new MapContextScope(
+                MapContextScopeKind.Team,
+                team.MemberUnitIds.ToArray(),
+                team.TeamId,
+                FormationLockId: _mapUnitsPanel.Formation.LockId,
+                IsFormationLocked: isLocked);
+        }
+
+        var unitIds = MapOperatorControls?.SelectedCommandUnitIds ?? _mapUnitsPanel?.SelectedUnitIds ?? [];
+        if (unitIds.Count == 0 || MapOperatorControls?.HasCommandSelection != true)
+        {
+            return null;
+        }
+
+        return new MapContextScope(
+            unitIds.Count == 1 ? MapContextScopeKind.Unit : MapContextScopeKind.UnitSelection,
+            unitIds.ToArray());
+    }
+
+    private void ReportMapContextStatus(string message)
+    {
+        if (_mapContextScope?.Kind == MapContextScopeKind.Team)
+            _mapUnitsPanel?.ReportMapContextStatus(message);
+        else
+            MapOperatorControls?.ReportMapContextStatus(message);
     }
 
     private void OnMapFormationPreviewChanged(object? sender, EventArgs e)

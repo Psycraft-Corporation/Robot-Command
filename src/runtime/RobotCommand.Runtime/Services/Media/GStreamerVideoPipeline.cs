@@ -7,7 +7,7 @@ using RobotCommand.Services;
 
 namespace RobotCommand.Services.Media;
 
-public sealed class GStreamerVideoPipeline : IGStreamerVideoPipeline
+public sealed partial class GStreamerVideoPipeline : IGStreamerVideoPipeline
 {
     private readonly SemaphoreSlim _operationGate = new(1, 1);
     private readonly object _stateGate = new();
@@ -161,7 +161,11 @@ public sealed class GStreamerVideoPipeline : IGStreamerVideoPipeline
                 "Checking the native runtime and required plugins before starting video.",
                 DateTimeOffset.UtcNow));
 
+            var runtimeInspectionStarted = Stopwatch.GetTimestamp();
             var diagnostics = await _runtime.InspectAsync(cancellationToken: cancellationToken);
+            LogRuntimeInspection(
+                Stopwatch.GetElapsedTime(runtimeInspectionStarted).TotalMilliseconds,
+                diagnostics.State);
             if (!diagnostics.Available || string.IsNullOrWhiteSpace(diagnostics.LaunchExecutable))
             {
                 var error = diagnostics.Detail;
@@ -215,10 +219,16 @@ public sealed class GStreamerVideoPipeline : IGStreamerVideoPipeline
 
             try
             {
+                var processStartTimestamp = Stopwatch.GetTimestamp();
                 if (!process.Start())
                 {
                     throw new InvalidOperationException("gst-launch-1.0 did not start.");
                 }
+                LogProcessStarted(
+                    Stopwatch.GetElapsedTime(processStartTimestamp).TotalMilliseconds,
+                    options.Width,
+                    options.Height,
+                    options.FrameRate);
             }
             catch
             {
@@ -313,6 +323,14 @@ public sealed class GStreamerVideoPipeline : IGStreamerVideoPipeline
         var frameSize = checked(stride * options.Height);
         var frame = new byte[frameSize];
         var firstFrame = true;
+        var readerStarted = Stopwatch.GetTimestamp();
+        var windowStarted = readerStarted;
+        long totalFrames = 0;
+        long windowFrames = 0;
+        long totalReadTicks = 0;
+        long totalPublishTicks = 0;
+        long windowReadTicks = 0;
+        long windowPublishTicks = 0;
 
         try
         {
@@ -323,31 +341,62 @@ public sealed class GStreamerVideoPipeline : IGStreamerVideoPipeline
             await using var stream = client.GetStream();
             while (!cancellationToken.IsCancellationRequested && IsCurrent(generation, process))
             {
+                var readStarted = Stopwatch.GetTimestamp();
                 var completed = await ReadExactlyAsync(
                     stream,
                     frame,
                     cancellationToken);
+                var readTicks = Stopwatch.GetTimestamp() - readStarted;
                 if (!completed)
                 {
                     break;
                 }
 
+                var publishStarted = Stopwatch.GetTimestamp();
                 _frames.Publish(
                     frame,
                     options.Width,
                     options.Height,
                     stride,
                     DateTimeOffset.UtcNow);
+                var publishTicks = Stopwatch.GetTimestamp() - publishStarted;
+                totalFrames++;
+                windowFrames++;
+                totalReadTicks += readTicks;
+                totalPublishTicks += publishTicks;
+                windowReadTicks += readTicks;
+                windowPublishTicks += publishTicks;
 
                 if (firstFrame)
                 {
                     firstFrame = false;
+                    LogFirstFrame(
+                        Stopwatch.GetElapsedTime(readerStarted).TotalMilliseconds,
+                        frameSize);
                     UpdateStatus(new NativeVideoPipelineStatus(
                         NativeVideoPipelineState.Playing,
                         "Native video playing",
                         $"{sourceDescription} · {options.Width}×{options.Height} · {options.FrameRate} fps · BGRA",
                         DateTimeOffset.UtcNow,
                         Status.PipelineDescription));
+                }
+
+                var windowElapsed = Stopwatch.GetElapsedTime(windowStarted);
+                if (windowElapsed >= TimeSpan.FromSeconds(5))
+                {
+                    LogFrameWindow(
+                        windowFrames / windowElapsed.TotalSeconds,
+                        windowFrames,
+                        options.Width,
+                        options.Height,
+                        windowReadTicks * 1000d / Stopwatch.Frequency / windowFrames,
+                        windowPublishTicks * 1000d / Stopwatch.Frequency / windowFrames,
+                        totalFrames / Stopwatch.GetElapsedTime(readerStarted).TotalSeconds,
+                        Stopwatch.GetElapsedTime(readerStarted).TotalSeconds);
+                    windowStarted = Stopwatch.GetTimestamp();
+                    windowFrames = 0;
+                    windowReadTicks = 0;
+                    windowPublishTicks = 0;
                 }
             }
 
@@ -579,4 +628,24 @@ public sealed class GStreamerVideoPipeline : IGStreamerVideoPipeline
 
         return true;
     }
+
+    [LoggerMessage(LogLevel.Information, "Video startup: GStreamer inspection took {ElapsedMs} ms (state {RuntimeState})")]
+    private partial void LogRuntimeInspection(double elapsedMs, GStreamerRuntimeState runtimeState);
+
+    [LoggerMessage(LogLevel.Information, "Video startup: gst-launch process started in {ElapsedMs} ms; output {Width}x{Height} at target {FrameRate} fps")]
+    private partial void LogProcessStarted(double elapsedMs, int width, int height, int frameRate);
+
+    [LoggerMessage(LogLevel.Information, "Video startup: first decoded frame received after {ElapsedMs} ms; frame size {FrameBytes} bytes")]
+    private partial void LogFirstFrame(double elapsedMs, int frameBytes);
+
+    [LoggerMessage(LogLevel.Information, "Video frames: {FrameRate:0.0} fps received/published, {FrameCount} frames, {Width}x{Height}, {ReadMs:0.00} ms average socket read, {PublishMs:0.00} ms average frame publish; session {TotalFrameRate:0.0} fps over {SessionSeconds:0.0}s")]
+    private partial void LogFrameWindow(
+        double frameRate,
+        long frameCount,
+        int width,
+        int height,
+        double readMs,
+        double publishMs,
+        double totalFrameRate,
+        double sessionSeconds);
 }

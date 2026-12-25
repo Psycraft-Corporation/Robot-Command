@@ -174,6 +174,8 @@
   <data name="FormationHold" xml:space="preserve"><value>ホールド</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>チーム位置</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>編隊を移動</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>チーム移動を使うには編隊をロックしてください。</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>利用できる編隊がありません。</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>編隊高度を変更</value></data>
   <data name="FormationRotate" xml:space="preserve"><value>編隊を回転</value></data>
   <data name="FormationScale" xml:space="preserve"><value>編隊サイズ</value></data>
@@ -260,6 +262,8 @@
   <data name="UnitAltitudeNotReported" xml:space="preserve"><value>高度未報告</value></data>
   <data name="UnitBatteryNotReported" xml:space="preserve"><value>この機体からバッテリー残量が報告されていません。</value></data>
   <data name="UnitBatteryTooltip" xml:space="preserve"><value>バッテリー {0}。{1} 公式機体診断。</value></data>
+  <data name="BatteryUnknown" xml:space="preserve"><value>バッテリー不明</value></data><data name="BatteryStateUnknown" xml:space="preserve"><value>不明</value></data><data name="BatteryStateUnverified" xml:space="preserve"><value>未検証</value></data><data name="BatteryStateHealthy" xml:space="preserve"><value>正常</value></data><data name="BatteryStateLow" xml:space="preserve"><value>低</value></data><data name="BatteryStateCritical" xml:space="preserve"><value>危険</value></data><data name="BatteryStateFaulted" xml:space="preserve"><value>故障</value></data><data name="BatteryStateStale" xml:space="preserve"><value>古いデータ</value></data>
+  <data name="BatteryConfigurationTitle" xml:space="preserve"><value>バッテリー電圧しきい値</value></data><data name="BatteryCellCount" xml:space="preserve"><value>セル数</value></data><data name="BatteryLowVoltagePerCell" xml:space="preserve"><value>低電圧 V/セル</value></data><data name="BatteryCriticalVoltagePerCell" xml:space="preserve"><value>危険電圧 V/セル</value></data><data name="BatteryConfigurationSave" xml:space="preserve"><value>しきい値を保存</value></data><data name="BatteryConfigurationClear" xml:space="preserve"><value>クリア</value></data><data name="BatteryConfigurationInvalid" xml:space="preserve"><value>有効なしきい値を入力してください。危険しきい値は低電圧しきい値より低くしてください。</value></data><data name="BatteryConfigurationSaved" xml:space="preserve"><value>しきい値を保存しました。</value></data><data name="BatteryConfigurationCleared" xml:space="preserve"><value>しきい値をクリアしました。</value></data>
   <data name="UnitBatteryTooltipShort" xml:space="preserve"><value>バッテリー {0}。</value></data>
   <data name="UnitSignalNotReported" xml:space="preserve"><value>接続信号の測定値が報告されていません。</value></data>
   <data name="UnitSignalQuality" xml:space="preserve"><value>接続信号品質。</value></data>
@@ -451,7 +455,7 @@
   <data name="ArduPilotParametersDescription" xml:space="preserve"><value>パラメータープロファイルは現在 ArduPilot に対応していません。このパネルは共有パラメーターサービス用です。</value></data>
   <data name="ArduPilotParametersUnavailable" xml:space="preserve"><value>ArduPilot パラメーターは未対応</value></data>
   <data name="ManualControlMappingDescription" xml:space="preserve"><value>選択したコントローラーの軸と安全ボタンを割り当てます。</value></data>
-  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>最近のオートパイロット警告とエラー</value></data>
+  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>最近の機体警告と安全イベント</value></data>
   <data name="ManualControlSelectUnit" xml:space="preserve"><value>ユニット一覧でゴースト、PX4、または ArduPilot MAVLink ユニットを選択してください。</value></data>
   <data name="InspectorOperations" xml:space="preserve"><value>操作</value></data>
   <data name="MapApplySavedView" xml:space="preserve"><value>適用</value></data>
@@ -652,4 +656,28 @@
   <data name="FlightMissionExecutionPostLandingDecision" xml:space="preserve"><value>ミッションは着陸しました。保持、削除、再開を選択してください。</value></data>
   <data name="FlightMissionNoCameraActions" xml:space="preserve"><value>カメラ操作は追加されていません。</value></data>
   <data name="FlightMissionCameraActionsConfigured" xml:space="preserve"><value>{0} 件のカメラ操作を設定済み。</value></data>
+  <data name="HoldAll" xml:space="preserve"><value>全機をホールド</value></data>
+  <data name="ConfirmHoldAll" xml:space="preserve"><value>全機ホールドを確認 ({0})</value></data>
+  <data name="HoldAllNoConnectedUnits" xml:space="preserve"><value>ホールド対象の接続機体がありません。</value></data>
+  <data name="HoldAllNoResult" xml:space="preserve"><value>実行結果が返されませんでした。</value></data>
+  <data name="HoldAllResultSummary" xml:space="preserve"><value>{1} 機中 {0} 機がホールドを受理</value></data>
+  <data name="HoldAllAccepted" xml:space="preserve"><value>受理</value></data>
+  <data name="HoldAllRejected" xml:space="preserve"><value>拒否</value></data>
+  <data name="HoldAllSending" xml:space="preserve"><value>ホールド送信中...</value></data>
+  <data name="HoldAllSendingSummary" xml:space="preserve"><value>{0} 機にホールドを送信中...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>全機をホームへ</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>{0} を確認 ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>接続中の機体がありません。</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>実行結果が返されませんでした。</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{2} 機中 {1} 機が {0} を受理</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>受理</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>拒否</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>{0} 送信中...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>{1} 機に {0} を送信中...</value></data>
+  <data name="SettingsFormationGovernor" xml:space="preserve"><value>編隊速度ガバナー</value></data>
+  <data name="SettingsFormationGovernorDescription" xml:space="preserve"><value>機体速度が異なるチームの適応型速度制御です。変更は次の操作から適用されます。</value></data>
+  <data name="SettingsFormationGovernorMaximumSpeed" xml:space="preserve"><value>チーム最大速度 (m/s)</value></data>
+  <data name="SettingsFormationGovernorCorrectionSpeed" xml:space="preserve"><value>機体補正速度の上限 (m/s)</value></data>
+  <data name="SettingsFormationGovernorSlowdownError" xml:space="preserve"><value>追従誤差による減速開始 (m)</value></data>
+  <data name="SettingsFormationGovernorPauseError" xml:space="preserve"><value>追従誤差による一時停止 (m)</value></data>
 </root>

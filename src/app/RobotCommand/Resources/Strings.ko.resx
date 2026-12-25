@@ -308,7 +308,7 @@
   <data name="ArduPilotParametersDescription" xml:space="preserve"><value>Parameter profiles are not supported for ArduPilot yet. This panel is reserved for the shared parameter service.</value></data>
   <data name="ArduPilotParametersUnavailable" xml:space="preserve"><value>ArduPilot parameters not supported yet</value></data>
   <data name="ManualControlMappingDescription" xml:space="preserve"><value>Map axes and safety buttons for the selected controller.</value></data>
-  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>RECENT AUTOPILOT WARNINGS AND ERRORS</value></data>
+  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>RECENT VEHICLE WARNINGS AND SAFETY EVENTS</value></data>
   <data name="ManualControlSelectUnit" xml:space="preserve"><value>Select one Ghost, PX4, or ArduPilot MAVLink unit in the Units rail.</value></data>
    <data name="InspectorOperations" xml:space="preserve"><value>작업</value></data>
   <data name="MapFitAll" xml:space="preserve"><value>전체 보기</value></data>
@@ -481,6 +481,8 @@
   <data name="FormationHold" xml:space="preserve"><value>형성 유지</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>Team position</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>형성 이동</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>팀 이동을 사용하려면 대형을 잠그세요.</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>사용 가능한 대형이 없습니다.</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>형성 고도 변경</value></data>
   <data name="FormationLatitude" xml:space="preserve"><value>Latitude</value></data>
   <data name="FormationLongitude" xml:space="preserve"><value>Longitude</value></data>
@@ -559,6 +561,8 @@
    <data name="UnitAltitudeNotReported" xml:space="preserve"><value>고도가 보고되지 않음</value></data>
    <data name="UnitBatteryNotReported" xml:space="preserve"><value>이 기체에서 배터리 비율을 보고하지 않았습니다.</value></data>
    <data name="UnitBatteryTooltip" xml:space="preserve"><value>배터리 {0}.{1} 출처: 기체 진단.</value></data>
+   <data name="BatteryUnknown" xml:space="preserve"><value>배터리 알 수 없음</value></data><data name="BatteryStateUnknown" xml:space="preserve"><value>알 수 없음</value></data><data name="BatteryStateUnverified" xml:space="preserve"><value>확인되지 않음</value></data><data name="BatteryStateHealthy" xml:space="preserve"><value>정상</value></data><data name="BatteryStateLow" xml:space="preserve"><value>낮음</value></data><data name="BatteryStateCritical" xml:space="preserve"><value>위험</value></data><data name="BatteryStateFaulted" xml:space="preserve"><value>오류</value></data><data name="BatteryStateStale" xml:space="preserve"><value>오래된 데이터</value></data>
+   <data name="BatteryConfigurationTitle" xml:space="preserve"><value>배터리 전압 임계값</value></data><data name="BatteryCellCount" xml:space="preserve"><value>셀 수</value></data><data name="BatteryLowVoltagePerCell" xml:space="preserve"><value>낮음 V/셀</value></data><data name="BatteryCriticalVoltagePerCell" xml:space="preserve"><value>위험 V/셀</value></data><data name="BatteryConfigurationSave" xml:space="preserve"><value>임계값 저장</value></data><data name="BatteryConfigurationClear" xml:space="preserve"><value>지우기</value></data><data name="BatteryConfigurationInvalid" xml:space="preserve"><value>유효한 셀 수와 전압 임계값을 입력하세요. 위험 임계값은 낮음보다 낮아야 합니다.</value></data><data name="BatteryConfigurationSaved" xml:space="preserve"><value>배터리 임계값을 저장했습니다.</value></data><data name="BatteryConfigurationCleared" xml:space="preserve"><value>배터리 임계값을 지웠습니다.</value></data>
    <data name="UnitBatteryTooltipShort" xml:space="preserve"><value>배터리 {0}.</value></data>
    <data name="UnitSignalNotReported" xml:space="preserve"><value>연결 신호 정보가 보고되지 않았습니다.</value></data>
    <data name="UnitSignalQuality" xml:space="preserve"><value>연결 신호 품질</value></data>
@@ -653,4 +657,28 @@
   <data name="FlightMissionExecutionPostLandingDecision" xml:space="preserve"><value>임무가 착륙으로 완료되었습니다. 유지, 제거 또는 재개를 선택하세요.</value></data>
   <data name="FlightMissionNoCameraActions" xml:space="preserve"><value>추가된 카메라 동작이 없습니다.</value></data>
   <data name="FlightMissionCameraActionsConfigured" xml:space="preserve"><value>구성된 카메라 동작: {0}개</value></data>
+  <data name="HoldAll" xml:space="preserve"><value>전체 홀드</value></data>
+  <data name="ConfirmHoldAll" xml:space="preserve"><value>전체 홀드 확인 ({0})</value></data>
+  <data name="HoldAllNoConnectedUnits" xml:space="preserve"><value>홀드할 연결된 기체가 없습니다.</value></data>
+  <data name="HoldAllNoResult" xml:space="preserve"><value>실행 결과가 반환되지 않았습니다.</value></data>
+  <data name="HoldAllResultSummary" xml:space="preserve"><value>{1}대 중 {0}대가 홀드를 수락했습니다</value></data>
+  <data name="HoldAllAccepted" xml:space="preserve"><value>수락됨</value></data>
+  <data name="HoldAllRejected" xml:space="preserve"><value>거부됨</value></data>
+  <data name="HoldAllSending" xml:space="preserve"><value>홀드 전송 중...</value></data>
+  <data name="HoldAllSendingSummary" xml:space="preserve"><value>{0}대에 홀드 전송 중...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>전체 홈 복귀</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>{0} 확인 ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>연결된 기체가 없습니다.</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>실행 결과가 반환되지 않았습니다.</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{2}대 중 {1}대가 {0}을 수락했습니다</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>수락됨</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>거부됨</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>{0} 전송 중...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>{1}대에 {0} 전송 중...</value></data>
+  <data name="SettingsFormationGovernor" xml:space="preserve"><value>대형 속도 조절기</value></data>
+  <data name="SettingsFormationGovernorDescription" xml:space="preserve"><value>속도가 다른 팀의 적응형 속도 조절입니다. 변경 사항은 다음 기동부터 적용됩니다.</value></data>
+  <data name="SettingsFormationGovernorMaximumSpeed" xml:space="preserve"><value>팀 최대 속도 (m/s)</value></data>
+  <data name="SettingsFormationGovernorCorrectionSpeed" xml:space="preserve"><value>기체 보정 속도 최대값 (m/s)</value></data>
+  <data name="SettingsFormationGovernorSlowdownError" xml:space="preserve"><value>추적 오차 감속 시작 (m)</value></data>
+  <data name="SettingsFormationGovernorPauseError" xml:space="preserve"><value>추적 오차 일시 정지 (m)</value></data>
 </root>

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Reflection;
 using System.Resources;
+using RobotCommand.Core;
 using RobotCommand.Infrastructure;
 using RobotCommand.Models;
 using RobotCommand.Services;
@@ -182,6 +183,8 @@ public sealed class LocalizationService : ILocalizationService, IDisposable
         public Task SetBrightModeEnabledAsync(bool enabled, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SetLanguageAsync(string language, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SetUnitsAsync(AppUnitSettings units, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetFormationGovernorAsync(FormationGovernorSettings settings, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetBatteryConfigurationAsync(string unitId, UnitBatteryConfiguration? configuration, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SetOperateInspectorWidthAsync(double width, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

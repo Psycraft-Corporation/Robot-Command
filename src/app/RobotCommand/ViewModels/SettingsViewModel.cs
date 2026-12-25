@@ -22,6 +22,7 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly IGStreamerRuntime? _gStreamerRuntime;
     private readonly IMediaMtxRuntime? _mediaMtxRuntime;
     private MediaSettingsSnapshot _media;
+    private FormationGovernorSettings _formationGovernor;
     private readonly AsyncRelayCommand? _rescanMediaCommand;
 
     public SettingsViewModel(
@@ -41,6 +42,7 @@ public sealed class SettingsViewModel : ObservableObject
         _gStreamerRuntime = gStreamerRuntime;
         _mediaMtxRuntime = mediaMtxRuntime;
         _media = mediaSettings?.Current ?? MediaSettingsSnapshot.FromConfiguration(new AppConfiguration());
+        _formationGovernor = FormationGovernorSettings.Normalize(settings.Current.FormationGovernor);
         _rescanMediaCommand = new AsyncRelayCommand(RescanMediaAsync);
         _brightModeEnabled = settings.Current.BrightModeEnabled;
         _language = localization.CurrentLanguage;
@@ -135,6 +137,37 @@ public sealed class SettingsViewModel : ObservableObject
     public string AreaTitle => _localization.Get("SettingsArea");
     public string SpeedTitle => _localization.Get("SettingsSpeed");
     public string TemperatureTitle => _localization.Get("SettingsTemperature");
+
+    public string FormationGovernorTitle => _localization.Get("SettingsFormationGovernor");
+    public string FormationGovernorDescription => _localization.Get("SettingsFormationGovernorDescription");
+    public string FormationGovernorMaximumSpeedTitle => _localization.Get("SettingsFormationGovernorMaximumSpeed");
+    public string FormationGovernorCorrectionSpeedTitle => _localization.Get("SettingsFormationGovernorCorrectionSpeed");
+    public string FormationGovernorSlowdownErrorTitle => _localization.Get("SettingsFormationGovernorSlowdownError");
+    public string FormationGovernorPauseErrorTitle => _localization.Get("SettingsFormationGovernorPauseError");
+
+    public double FormationGovernorMaximumSpeed
+    {
+        get => _formationGovernor.MaximumTeamSpeedMetresPerSecond;
+        set => UpdateFormationGovernor(_formationGovernor with { MaximumTeamSpeedMetresPerSecond = value });
+    }
+
+    public double FormationGovernorCorrectionSpeed
+    {
+        get => _formationGovernor.MaximumMemberCorrectionSpeedMetresPerSecond;
+        set => UpdateFormationGovernor(_formationGovernor with { MaximumMemberCorrectionSpeedMetresPerSecond = value });
+    }
+
+    public double FormationGovernorSlowdownError
+    {
+        get => _formationGovernor.SlowdownErrorMetres;
+        set => UpdateFormationGovernor(_formationGovernor with { SlowdownErrorMetres = value });
+    }
+
+    public double FormationGovernorPauseError
+    {
+        get => _formationGovernor.PauseErrorMetres;
+        set => UpdateFormationGovernor(_formationGovernor with { PauseErrorMetres = value });
+    }
 
     public string MediaTitle => _localization.Get("SettingsMedia");
     public string MediaRuntimeTitle => _localization.Get("SettingsMediaRuntime");
@@ -300,6 +333,12 @@ public sealed class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(AreaTitle));
         OnPropertyChanged(nameof(SpeedTitle));
         OnPropertyChanged(nameof(TemperatureTitle));
+        OnPropertyChanged(nameof(FormationGovernorTitle));
+        OnPropertyChanged(nameof(FormationGovernorDescription));
+        OnPropertyChanged(nameof(FormationGovernorMaximumSpeedTitle));
+        OnPropertyChanged(nameof(FormationGovernorCorrectionSpeedTitle));
+        OnPropertyChanged(nameof(FormationGovernorSlowdownErrorTitle));
+        OnPropertyChanged(nameof(FormationGovernorPauseErrorTitle));
         OnPropertyChanged(nameof(MediaTitle));
         OnPropertyChanged(nameof(MediaRuntimeTitle));
         OnPropertyChanged(nameof(PlaybackServerTitle));
@@ -352,6 +391,32 @@ public sealed class SettingsViewModel : ObservableObject
         if (_mediaSettings is not null)
         {
             _ = _mediaSettings.SetAsync(normalized);
+        }
+    }
+
+    private void UpdateFormationGovernor(FormationGovernorSettings value)
+    {
+        var normalized = FormationGovernorSettings.Normalize(value);
+        if (normalized == _formationGovernor)
+            return;
+
+        _formationGovernor = normalized;
+        OnPropertyChanged(nameof(FormationGovernorMaximumSpeed));
+        OnPropertyChanged(nameof(FormationGovernorCorrectionSpeed));
+        OnPropertyChanged(nameof(FormationGovernorSlowdownError));
+        OnPropertyChanged(nameof(FormationGovernorPauseError));
+        _ = PersistFormationGovernorAsync(normalized);
+    }
+
+    private async Task PersistFormationGovernorAsync(FormationGovernorSettings value)
+    {
+        try
+        {
+            await _settings.SetFormationGovernorAsync(value);
+        }
+        catch
+        {
+            // Keep the current UI value; the next edit retries persistence.
         }
     }
 

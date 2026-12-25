@@ -309,7 +309,7 @@
   <data name="ArduPilotParametersDescription" xml:space="preserve"><value>Parameter profiles are not supported for ArduPilot yet. This panel is reserved for the shared parameter service.</value></data>
   <data name="ArduPilotParametersUnavailable" xml:space="preserve"><value>ArduPilot parameters not supported yet</value></data>
   <data name="ManualControlMappingDescription" xml:space="preserve"><value>Map axes and safety buttons for the selected controller.</value></data>
-  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>RECENT AUTOPILOT WARNINGS AND ERRORS</value></data>
+  <data name="RecentAutopilotWarnings" xml:space="preserve"><value>RECENT VEHICLE WARNINGS AND SAFETY EVENTS</value></data>
   <data name="ManualControlSelectUnit" xml:space="preserve"><value>Select one Ghost, PX4, or ArduPilot MAVLink unit in the Units rail.</value></data>
   <data name="InspectorOperations" xml:space="preserve"><value>Operations</value></data>
   <data name="MapFitAll" xml:space="preserve"><value>Fit all</value></data>
@@ -526,6 +526,8 @@
   <data name="FormationHold" xml:space="preserve"><value>Hold formation</value></data>
   <data name="TeamPosition" xml:space="preserve"><value>Team position</value></data>
   <data name="FormationGoTo" xml:space="preserve"><value>Move formation</value></data>
+  <data name="MapTeamGoToLockRequired" xml:space="preserve"><value>Lock the Team formation to use Team Go To.</value></data>
+  <data name="MapNoCompatibleFormations" xml:space="preserve"><value>No formation options are available.</value></data>
   <data name="FormationChangeAltitude" xml:space="preserve"><value>Change formation altitude</value></data>
   <data name="FormationLatitude" xml:space="preserve"><value>Latitude</value></data>
   <data name="FormationLongitude" xml:space="preserve"><value>Longitude</value></data>
@@ -604,6 +606,23 @@
   <data name="UnitAltitudeNotReported" xml:space="preserve"><value>Altitude not reported</value></data>
   <data name="UnitBatteryNotReported" xml:space="preserve"><value>Battery percentage was not reported by this vehicle.</value></data>
   <data name="UnitBatteryTooltip" xml:space="preserve"><value>Battery {0}.{1} Source: authoritative vehicle diagnostics.</value></data>
+  <data name="BatteryUnknown" xml:space="preserve"><value>Battery unknown</value></data>
+  <data name="BatteryStateUnknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="BatteryStateUnverified" xml:space="preserve"><value>Unverified</value></data>
+  <data name="BatteryStateHealthy" xml:space="preserve"><value>Healthy</value></data>
+  <data name="BatteryStateLow" xml:space="preserve"><value>Low</value></data>
+  <data name="BatteryStateCritical" xml:space="preserve"><value>Critical</value></data>
+  <data name="BatteryStateFaulted" xml:space="preserve"><value>Fault</value></data>
+  <data name="BatteryStateStale" xml:space="preserve"><value>Stale</value></data>
+  <data name="BatteryConfigurationTitle" xml:space="preserve"><value>Battery voltage thresholds</value></data>
+  <data name="BatteryCellCount" xml:space="preserve"><value>Cells</value></data>
+  <data name="BatteryLowVoltagePerCell" xml:space="preserve"><value>Low V/cell</value></data>
+  <data name="BatteryCriticalVoltagePerCell" xml:space="preserve"><value>Critical V/cell</value></data>
+  <data name="BatteryConfigurationSave" xml:space="preserve"><value>Save thresholds</value></data>
+  <data name="BatteryConfigurationClear" xml:space="preserve"><value>Clear</value></data>
+  <data name="BatteryConfigurationInvalid" xml:space="preserve"><value>Enter valid cell count and voltage thresholds; critical must be below low.</value></data>
+  <data name="BatteryConfigurationSaved" xml:space="preserve"><value>Battery thresholds saved.</value></data>
+  <data name="BatteryConfigurationCleared" xml:space="preserve"><value>Battery thresholds cleared.</value></data>
   <data name="UnitBatteryTooltipShort" xml:space="preserve"><value>Battery {0}.</value></data>
   <data name="UnitSignalNotReported" xml:space="preserve"><value>No connection signal metrics were reported.</value></data>
   <data name="UnitSignalQuality" xml:space="preserve"><value>Connection signal quality.</value></data>
@@ -652,4 +671,28 @@
   <data name="CameraStopVideo" xml:space="preserve"><value>Stop camera video</value></data>
   <data name="CameraCenterGimbal" xml:space="preserve"><value>Center gimbal</value></data>
   <data name="CameraDefinition" xml:space="preserve"><value>Camera definition</value></data>
+  <data name="HoldAll" xml:space="preserve"><value>Hold All</value></data>
+  <data name="ConfirmHoldAll" xml:space="preserve"><value>Confirm Hold All ({0})</value></data>
+  <data name="HoldAllNoConnectedUnits" xml:space="preserve"><value>No connected units to hold.</value></data>
+  <data name="HoldAllNoResult" xml:space="preserve"><value>No execution result returned.</value></data>
+  <data name="HoldAllResultSummary" xml:space="preserve"><value>Hold accepted by {0} of {1} units</value></data>
+  <data name="HoldAllAccepted" xml:space="preserve"><value>Accepted</value></data>
+  <data name="HoldAllRejected" xml:space="preserve"><value>Rejected</value></data>
+  <data name="HoldAllSending" xml:space="preserve"><value>Sending Hold...</value></data>
+  <data name="HoldAllSendingSummary" xml:space="preserve"><value>Sending Hold to {0} units...</value></data>
+  <data name="ReturnToHomeAll" xml:space="preserve"><value>RTH All</value></data>
+  <data name="EmergencyConfirm" xml:space="preserve"><value>Confirm {0} ({1})</value></data>
+  <data name="EmergencyNoConnectedUnits" xml:space="preserve"><value>No connected units.</value></data>
+  <data name="EmergencyNoResult" xml:space="preserve"><value>No execution result returned.</value></data>
+  <data name="EmergencyResultSummary" xml:space="preserve"><value>{0} accepted by {1} of {2} units</value></data>
+  <data name="EmergencyAccepted" xml:space="preserve"><value>Accepted</value></data>
+  <data name="EmergencyRejected" xml:space="preserve"><value>Rejected</value></data>
+  <data name="EmergencySending" xml:space="preserve"><value>Sending {0}...</value></data>
+  <data name="EmergencySendingSummary" xml:space="preserve"><value>Sending {0} to {1} units...</value></data>
+  <data name="SettingsFormationGovernor" xml:space="preserve"><value>Formation governor</value></data>
+  <data name="SettingsFormationGovernorDescription" xml:space="preserve"><value>Adaptive pacing for teams with different vehicle speeds. Changes apply on the next maneuver.</value></data>
+  <data name="SettingsFormationGovernorMaximumSpeed" xml:space="preserve"><value>Maximum team speed (m/s)</value></data>
+  <data name="SettingsFormationGovernorCorrectionSpeed" xml:space="preserve"><value>Maximum member correction (m/s)</value></data>
+  <data name="SettingsFormationGovernorSlowdownError" xml:space="preserve"><value>Start slowing at tracking error (m)</value></data>
+  <data name="SettingsFormationGovernorPauseError" xml:space="preserve"><value>Pause at tracking error (m)</value></data>
 </root>

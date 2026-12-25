@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using RobotCommand.Core;
 using RobotCommand.Models;
 
 namespace RobotCommand.Services;
@@ -66,6 +67,10 @@ public interface IApplicationSettingsService
     Task SetLanguageAsync(string language, CancellationToken cancellationToken = default);
 
     Task SetUnitsAsync(AppUnitSettings units, CancellationToken cancellationToken = default);
+
+    Task SetFormationGovernorAsync(FormationGovernorSettings settings, CancellationToken cancellationToken = default);
+
+    Task SetBatteryConfigurationAsync(string unitId, UnitBatteryConfiguration? configuration, CancellationToken cancellationToken = default);
 
     Task SetOperateInspectorWidthAsync(double width, CancellationToken cancellationToken = default);
 }
@@ -156,6 +161,47 @@ public sealed class ApplicationSettingsService(
             _current = next;
         }
 
+        Changed?.Invoke(this, EventArgs.Empty);
+        await persistence.SaveAsync(next, cancellationToken);
+    }
+
+    public async Task SetFormationGovernorAsync(
+        FormationGovernorSettings settings,
+        CancellationToken cancellationToken = default)
+    {
+        var normalized = FormationGovernorSettings.Normalize(settings);
+        AppUiSettings next;
+        lock (_gate)
+        {
+            if (_current.FormationGovernor == normalized)
+                return;
+
+            next = _current with { FormationGovernor = normalized };
+            _current = next;
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+        await persistence.SaveAsync(next, cancellationToken);
+    }
+
+    public async Task SetBatteryConfigurationAsync(
+        string unitId,
+        UnitBatteryConfiguration? configuration,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(unitId)) throw new ArgumentException("A unit ID is required.", nameof(unitId));
+        if (configuration is not null && !configuration.IsValid) throw new ArgumentException("Battery thresholds or cell count are invalid.", nameof(configuration));
+        AppUiSettings next;
+        lock (_gate)
+        {
+            var configurations = new Dictionary<string, UnitBatteryConfiguration>(_current.BatteryConfigurations, StringComparer.Ordinal);
+            if (configuration is null) configurations.Remove(unitId);
+            else configurations[unitId] = configuration;
+            if (_current.BatteryConfigurations.Count == configurations.Count &&
+                _current.BatteryConfigurations.All(item => configurations.TryGetValue(item.Key, out var value) && value == item.Value)) return;
+            next = _current with { BatteryConfigurations = configurations };
+            _current = next;
+        }
         Changed?.Invoke(this, EventArgs.Empty);
         await persistence.SaveAsync(next, cancellationToken);
     }

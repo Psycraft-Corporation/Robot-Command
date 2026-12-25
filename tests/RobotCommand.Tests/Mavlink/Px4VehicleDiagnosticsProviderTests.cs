@@ -13,7 +13,6 @@ public sealed class Px4VehicleDiagnosticsProviderTests
     public void HeartbeatAlone_IsNotReportedReadyOrHealthy()
     {
         var snapshot = _provider.Build(Evidence(), DateTimeOffset.UtcNow);
-
         Assert.Equal(VehicleDiagnosticStatus.Limited, snapshot.OverallStatus);
         Assert.NotEqual(VehicleDiagnosticStatus.Ready, snapshot.ArmReadiness);
         Assert.NotEqual(VehicleDiagnosticStatus.Ready, snapshot.NavigationReadiness);

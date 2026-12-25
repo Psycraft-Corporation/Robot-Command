@@ -65,6 +65,10 @@
         <TextBox Width="110" PlaceholderText="{loc:Loc Key=FormationScalePercent}" Text="{Binding TeamScale}" />
         <Button Content="{loc:Loc Key=FormationScale}" Command="{Binding ScaleTeamFormationCommand}" />
       </StackPanel>
+      <StackPanel IsVisible="{Binding IsTeamFormationLocked}" Spacing="3">
+        <TextBlock Classes="muted" Text="{Binding TeamFormationGovernorStatus}" />
+        <TextBlock Classes="muted" Text="{Binding TeamFormationTrackingStatus}" TextWrapping="Wrap" />
+      </StackPanel>
       <StackPanel IsVisible="{Binding HasPendingFormationOperation}" Orientation="Horizontal" Spacing="5">
         <Button Classes="primary"
                 Content="{loc:Loc Key=ExecuteCommand}"

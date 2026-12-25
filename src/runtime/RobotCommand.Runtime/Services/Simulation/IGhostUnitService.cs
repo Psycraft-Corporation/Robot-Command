@@ -12,7 +12,12 @@ public sealed record GhostFormationTarget(
     double VelocityNorthMetresPerSecond = 0d,
     double VelocityEastMetresPerSecond = 0d,
     double VelocityUpMetresPerSecond = 0d,
-    bool IsEntryTransition = false);
+    bool IsEntryTransition = false)
+{
+    public double CorrectionNorthMetresPerSecond { get; init; }
+    public double CorrectionEastMetresPerSecond { get; init; }
+    public double CorrectionUpMetresPerSecond { get; init; }
+}
 
 public interface IGhostUnitService : IAsyncDisposable
 {
@@ -21,6 +26,8 @@ public interface IGhostUnitService : IAsyncDisposable
     bool IsGhostConnection(string connectionId);
 
     bool IsGhostVehicle(string vehicleId);
+
+    double? GetMaximumHorizontalSpeedMetresPerSecond(string vehicleId) => null;
 
     async Task<VehicleRecord> CreateAsync(
         string profileId,
