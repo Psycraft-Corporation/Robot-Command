@@ -1,8 +1,8 @@
 using System.ComponentModel;
 using System.Globalization;
-using RobotCommand.Core;
 using System.Reflection;
 using System.Resources;
+using RobotCommand.Core;
 using RobotCommand.Infrastructure;
 using RobotCommand.Models;
 using RobotCommand.Services;

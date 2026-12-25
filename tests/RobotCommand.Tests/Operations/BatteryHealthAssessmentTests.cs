@@ -1,5 +1,5 @@
-using RobotCommand.Core;
 using System.Globalization;
+using RobotCommand.Core;
 using Xunit;
 
 namespace RobotCommand.Tests;
